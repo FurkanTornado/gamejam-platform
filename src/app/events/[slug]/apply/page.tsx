@@ -71,7 +71,7 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
             Başvuru oluşturmak, durum takip etmek ve özel belgelerinizi güvenle yüklemek için
             etkin yerel hesabınızla giriş yapın.
           </p>
-          <OrganizerSignInForm />
+          <OrganizerSignInForm mode="applicant" eventSlug={event.slug} />
         </section>
       ) : (
         <EventApplicationPortal

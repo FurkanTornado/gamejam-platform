@@ -1,0 +1,25 @@
+const ORGANIZER_RETURN_TO = '/organizer/events';
+const APP_ORIGIN = 'http://gamejam.local';
+const EVENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Build a return target from a known sign-in context rather than a request URL.
+ * The event slug follows the same canonical grammar enforced by event management.
+ *
+ * @param {'organizer' | 'applicant'} [mode='organizer']
+ * @param {string} [eventSlug]
+ */
+export function getSignInReturnTo(mode = 'organizer', eventSlug) {
+  if (mode !== 'applicant' || typeof eventSlug !== 'string' ||
+    eventSlug.length > 120 || !EVENT_SLUG_PATTERN.test(eventSlug)) {
+    return ORGANIZER_RETURN_TO;
+  }
+
+  const target = `/events/${eventSlug}/apply`;
+  const parsed = new URL(target, APP_ORIGIN);
+  if (parsed.origin !== APP_ORIGIN || parsed.pathname !== target || parsed.search || parsed.hash) {
+    return ORGANIZER_RETURN_TO;
+  }
+
+  return parsed.pathname;
+}
