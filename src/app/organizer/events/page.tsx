@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { OrganizerEventDashboard } from '@/app/components/organizer-event-dashboard';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
+import { SignOutButton } from '@/app/components/sign-out-button';
 import { listOrganizerEvents } from '@/lib/events/event-management';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,13 @@ export default async function OrganizerEventsPage() {
 
   return (
     <main className="site-shell organizer-shell">
-      <header className="site-header"><Link className="brand" href="/">Game Jam Platform</Link><Link className="nav-link" href="/">Ziyaretçi görünümü</Link></header>
+      <header className="site-header">
+        <Link className="brand" href="/">Game Jam Platform</Link>
+        <nav aria-label="Organizatör gezinme">
+          <Link className="nav-link" href="/">Ziyaretçi görünümü</Link>
+          <SignOutButton mode="organizer" />
+        </nav>
+      </header>
       <section className="archive-intro"><p className="eyebrow">ETKİNLİK YÖNETİMİ</p><h1>Organizatör alanı</h1><p>Etkinlik ayarlarını, yayın durumunu ve temaları buradan yönet.</p></section>
       <OrganizerEventDashboard events={events} canCreate={canCreate} />
     </main>

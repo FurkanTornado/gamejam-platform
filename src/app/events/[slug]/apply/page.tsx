@@ -10,6 +10,7 @@ import { AppError } from '@/lib/errors/app-error';
 import { getVisitorEventBySlug } from '@/lib/events/event-service';
 import { EventApplicationPortal } from '@/app/components/event-application-portal';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
+import { SignOutButton } from '@/app/components/sign-out-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +53,7 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
           <Link className="nav-link" href="/">
             Etkinlikler
           </Link>
+          {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
         </nav>
       </header>
 
