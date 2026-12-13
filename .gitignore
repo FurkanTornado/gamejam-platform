@@ -1,0 +1,80 @@
+# Local project development memory and sync controls
+/.tornex-dev/
+/project_context/
+/.local-private-storage/
+
+# Operating system and editor files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# Local environments and secrets
+.venv/
+venv/
+.[eE][nN][vV]
+.[eE][nN][vV].*
+!.[eE][nN][vV].[eE][xX][aA][mM][pP][lL][eE]
+*.[pP][eE][mM]
+*.[kK][eE][yY]
+*.[pP]12
+*.[pP][fF][xX]
+*.[sS][eE][cC][rR][eE][tT]
+*.[tT][oO][kK][eE][nN]
+
+# Student, transcript, fee, and other private records
+**/[sS][tT][uU][dD][eE][nN][tT]-[dD][aA][tT][aA]/
+**/[sS][tT][uU][dD][eE][nN][tT][sS]/
+**/[sS][tT][uU][dD][eE][nN][tT]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[tT][rR][aA][nN][sS][cC][rR][iI][pP][tT][sS]/
+**/[fF][eE][eE]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[fF][eE][eE][sS]/
+**/[tT][uU][iI][tT][iI][oO][nN]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[fF][iI][nN][aA][nN][cC][iI][aA][lL]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[eE][nN][rR][oO][lL][lL][mM][eE][nN][tT]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[pP][rR][iI][vV][aA][tT][eE]-[rR][eE][cC][oO][rR][dD][sS]/
+**/[sS][eE][nN][sS][iI][tT][iI][vV][eE]/
+**/[sS][eE][cC][rR][eE][tT][sS]/
+
+# Private documents and data exports
+*.[pP][dD][fF]
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.[jJ][sS][oO][nN][lL]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[rR][tT][fF]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[oO][dD][sS]
+*.[oO][dD][tT]
+*.[sS][qQ][lL][iI][tT][eE]
+*.[sS][qQ][lL][iI][tT][eE]3
+*.[dD][bB]
+*.[dD][uU][mM][pP]
+*.[bB][aA][kK]
+*.[bB][aA][cC][kK][uU][pP]
+*.[zZ][iI][pP]
+*.[sS][qQ][lL]
+*.[pP][aA][rR][qQ][uU][eE][tT]
+
+# Full or rotated logs
+**/[lL][oO][gG]/
+**/[lL][oO][gG][sS]/
+*.[lL][oO][gG]
+*.[lL][oO][gG].*
+*.[oO][uU][tT]
+*.[tT][rR][aA][cC][eE]
+
+# JavaScript and Next.js build output
+node_modules/
+.next/
+.vercel/
+out/
+coverage/
+*.tsbuildinfo
+
+# Keep versioned source migrations while retaining the SQL dump exclusion above
+!db/migrations/*.sql
