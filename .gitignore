@@ -1,7 +1,9 @@
-# Local project development memory and sync controls
-/.tornex-dev/
+# Private local context and storage
 /project_context/
 /.local-private-storage/
+/AGENTS.md
+/PROMPT_RULES.md
+/PROJECT_WORKFLOW.md
 
 # Operating system and editor files
 .DS_Store
