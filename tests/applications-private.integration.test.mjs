@@ -242,10 +242,10 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
     cookie: other.cookie,
   }), 200).applications, []);
   expect(await request('/api/organizer/events/' + slugs[1] + '/applications/' + appB.id + '/student-status', {
-    method: 'PATCH', cookie: other.cookie, body: { decision: 'verified', documentId: certificate.id },
+    method: 'PATCH', cookie: other.cookie, body: { decision: 'verified', documentId: certificate.id, identity: identityOf(appB) },
   }), 404);
   assert.equal(expect(await request(reviewPath, {
-    method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified', documentId: certificate.id },
+    method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified', documentId: certificate.id, identity: identityOf(appB) },
   }), 200).application.studentStatusVerification, 'verified');
 
   for (const [account, method, doc] of [[b, 'DELETE', transcript], [organizer, 'DELETE', certificate]]) {
@@ -255,15 +255,102 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   const verify = (account, token) => request(appPath + '/verify-email', {
     method: 'POST', cookie: account.cookie, body: { token },
   });
-  const review = (documentId, decision = 'verified') => request(reviewPath, {
-    method: 'PATCH', cookie: organizer.cookie, body: { decision, documentId, note: decision === 'rejected' ? 'Synthetic reason' : '' },
-  });
+  const review = async (documentId, decision = 'verified') => reviewSeen(documentId, await listedB(), decision);
   const editB = body => request(appPath, { method: 'PATCH', cookie: b.cookie, body });
   const statusB = async () => (await pool.query(
     'SELECT student_status_verification AS status FROM event_applications WHERE id = $1', [appB.id],
   )).rows[0].status;
 
+  function identityOf({ fullName, studentNumber, faculty, department, classYear }) {
+    return { fullName, studentNumber, faculty, department, classYear };
+  }
+  const listedB = async () => {
+    const list = expect(await request(listPath, { cookie: organizer.cookie }), 200).applications;
+    return identityOf(list.find(item => item.application.id === appB.id).application);
+  };
+  const reviewSeen = (documentId, identity, decision = 'verified') => request(reviewPath, {
+    method: 'PATCH', cookie: organizer.cookie,
+    body: { decision, documentId, identity, note: decision === 'rejected' ? 'Synthetic reason' : '' },
+  });
+
+  await t.test('decisions require the identity shown in the list, including each individual field', async () => {
+    await pool.query('INSERT INTO event_application_configs (event_id) VALUES ($1) ON CONFLICT DO NOTHING', [eventIds[0]]);
+    const config = (await pool.query(
+      'SELECT faculties_departments FROM event_application_configs WHERE event_id=$1', [eventIds[0]],
+    )).rows[0].faculties_departments;
+    const shared = structuredClone(config);
+    shared.find(entry => entry.faculty === 'Güzel Sanatlar Fakültesi').departments.push('Bilgisayar Mühendisliği');
+    await pool.query('UPDATE event_application_configs SET faculties_departments=$2 WHERE event_id=$1', [eventIds[0], JSON.stringify(shared)]);
+    try {
+      const doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+      for (const change of [
+        { fullName: 'Synthetic Changed' }, { studentNumber: 'SYN_CHANGED' + run },
+        { faculty: 'Güzel Sanatlar Fakültesi' }, { department: 'Makine Mühendisliği' }, { classYear: 2 },
+      ]) {
+        expect(await editB(input('b')), 200);
+        const seen = await listedB();
+        expect(await editB({ ...input('b'), ...change }), 200);
+        for (const decision of ['verified', 'rejected']) {
+          expect(await reviewSeen(doc.id, seen, decision), 409);
+          assert.equal(await statusB(), 'pending_review');
+        }
+        expect(await reviewSeen(doc.id, await listedB()), 200);
+        assert.equal(await statusB(), 'verified');
+      }
+      await pool.query('UPDATE event_application_configs SET faculties_departments=$2 WHERE event_id=$1', [eventIds[0], JSON.stringify(config)]);
+      expect(await editB(input('b')), 200);
+      const seen = await listedB();
+      expect(await editB({ ...input('b'), phone: '+905551112234' }), 200);
+      expect(await reviewSeen(doc.id, seen), 200);
+    } finally {
+      await pool.query('UPDATE event_application_configs SET faculties_departments=$2 WHERE event_id=$1', [eventIds[0], JSON.stringify(config)]);
+    }
+  });
+
+  await t.test('invalid review identities return 400 for both decisions', async () => {
+    const doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+    const seen = await listedB();
+    for (const decision of ['verified', 'rejected']) {
+      for (const identity of [undefined, null, [], 'bad']) expect(await reviewSeen(doc.id, identity, decision), 400);
+      for (const field of Object.keys(seen)) {
+        const missing = { ...seen };
+        delete missing[field];
+        expect(await reviewSeen(doc.id, missing, decision), 400);
+        for (const value of [null, {}, '', field === 'classYear' ? '3' : 3]) {
+          expect(await reviewSeen(doc.id, { ...seen, [field]: value }, decision), 400);
+        }
+      }
+    }
+    assert.equal(await statusB(), 'pending_review');
+  });
+
+  await t.test('no clean active certificate prevents both decisions', async () => {
+    const doc = expect(await upload(b, 'student_certificate', pdf('SYNTHETIC-SCAN-REJECT')), 201).document;
+    const seen = await listedB();
+    for (const decision of ['verified', 'rejected']) {
+      expect(await reviewSeen(doc.id, seen, decision), 409);
+      assert.equal(await statusB(), 'unverified');
+    }
+  });
+
+  await t.test('concurrent identity edits and reviews never verify an unseen identity', async () => {
+    const doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+    for (let i = 0; i < 20; i++) {
+      expect(await editB(input('b')), 200);
+      const seen = await listedB();
+      const changedName = 'Synthetic Race ' + i;
+      const [decision, edit] = await Promise.all([
+        reviewSeen(doc.id, seen), editB({ ...input('b'), fullName: changedName }),
+      ]);
+      assert.ok([200, 409].includes(decision.status));
+      expect(edit, 200);
+      assert.equal((await listedB()).fullName, changedName);
+      assert.equal(await statusB(), 'pending_review');
+    }
+  });
+
   await t.test('student decisions expire on identity and certificate changes only', async () => {
+    expect(await editB(input('b')), 200);
     let doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
     expect(await review(doc.id), 200);
     expect(await editB({ ...input('b'), phone: '+905551112234', motivation: 'Synthetic motivation' }), 200);
@@ -309,6 +396,11 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   });
 
   await t.test('real delivery failure retries independently and stops at the attempt limit', async () => {
+    for (let i = 0; i < 10; i++) {
+      const { result } = expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
+      if (result.processed === 0) break;
+      assert.ok(i < 9, 'synthetic outbox did not drain');
+    }
     const rows = (await pool.query(
       `INSERT INTO email_outbox (deduplication_key, event_id, application_id, recipient_email, mailbox_channel, message_type, subject, body_text, max_attempts)
        VALUES ($1,$3,$4,'synthetic@baun.edu.tr','baun_student_mail','application_updated','Synthetic','Synthetic',2),
@@ -350,10 +442,14 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
 
   await t.test('numeric fields reject null, blanks and non numeric types, while zero is valid', async () => {
     for (const field of ['gpa', 'classYear']) {
-      for (const value of [null, '', '  ', false, [], {}, 'abc']) {
+      for (const value of [null, '', '  ', false, [], {}, 'abc', '0x3', '1e0', 'Infinity']) {
         expect(await editB({ ...input('b'), [field]: value }), 400);
       }
       expect(await editB({ ...input('b'), [field]: 0 }), 200);
+      expect(await editB({ ...input('b'), [field]: '0' }), 200);
+    }
+    for (const value of ['3,25', '3.25']) {
+      assert.equal(expect(await editB({ ...input('b'), gpa: value }), 200).detail.application.gpa, 3.25);
     }
   });
 

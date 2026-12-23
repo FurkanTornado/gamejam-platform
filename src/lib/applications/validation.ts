@@ -257,7 +257,8 @@ export function validateApplicationInput(
 
   const numericValue = (value: unknown): number =>
     typeof value === 'number' ? value :
-    typeof value === 'string' && value.trim() !== '' ? Number(value.trim().replace(',', '.')) : NaN;
+    typeof value === 'string' && /^\d+(?:[.,]\d+)?$/.test(value.trim())
+      ? Number(value.trim().replace(',', '.')) : NaN;
   const classYear = numericValue(body.classYear);
   if (!Number.isInteger(classYear) || classYear < 0 || classYear > 6) {
     throw new AppError('VALIDATION_ERROR', 'Sınıf bilgisi 0 (Hazırlık) ile 6 arasında tam sayı olmalıdır.');

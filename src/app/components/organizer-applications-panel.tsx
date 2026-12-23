@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { OrganizerApplicationItem } from '@/lib/applications/application-service';
 import type { EventApplicationConfig } from '@/lib/applications/types';
+import { studentReviewIdentityOf, type StudentReviewIdentity } from '@/lib/applications/student-review-identity';
 
 type Props = {
   eventSlug: string;
@@ -47,6 +48,7 @@ export function OrganizerApplicationsPanel({
   async function submitStudentStatusReview(
     applicationId: string,
     documentId: string,
+    identity: StudentReviewIdentity,
     decision: 'verified' | 'rejected',
   ) {
     setBusy(true);
@@ -61,14 +63,15 @@ export function OrganizerApplicationsPanel({
           body: JSON.stringify({
             decision,
             documentId,
+            identity: studentReviewIdentityOf(identity),
             note: notesByAppId[applicationId] ?? '',
           }),
         },
       );
       const payload = (await response.json()) as { error?: { message?: string } };
       if (!response.ok) {
-        if (response.status === 409) await refreshApplications();
         setErrorMessage(payload.error?.message ?? 'İnceleme kararı kaydedilemedi.');
+        if (response.status === 409) await refreshApplications();
         return;
       }
       setStatusMessage(`Başvuru #${applicationId} için öğrenci statüsü kararı kaydedildi: ${decision}.`);
@@ -178,7 +181,7 @@ export function OrganizerApplicationsPanel({
                   E-posta doğrulama: <strong>{application.emailVerificationStatus}</strong>
                 </p>
                 <p>
-                  {application.faculty} / {application.department} · {application.classYear}. sınıf ·
+                  Fakülte: {application.faculty} · Bölüm: {application.department} · Sınıf: {application.classYear} ·
                   GNO: {application.gpa.toFixed(2)} · Kategori: {application.category}
                 </p>
                 <p>
@@ -230,7 +233,7 @@ export function OrganizerApplicationsPanel({
                     className="hero-cta"
                     type="button"
                     disabled={busy || !certificate}
-                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, 'verified')}
+                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, application, 'verified')}
                   >
                     Öğrenciliği onayla
                   </button>{' '}
@@ -238,7 +241,7 @@ export function OrganizerApplicationsPanel({
                     className="nav-link"
                     type="button"
                     disabled={busy || !certificate}
-                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, 'rejected')}
+                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, application, 'rejected')}
                   >
                     Öğrenciliği reddet
                   </button>

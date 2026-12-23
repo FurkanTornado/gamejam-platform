@@ -5,6 +5,10 @@ import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import { findManagedEventBySlug } from '@/lib/events/event-management-repository';
 import {
+  isStudentReviewIdentity,
+  sameStudentReviewIdentity,
+} from '@/lib/applications/student-review-identity';
+import {
   ensureApplicantEventMembership,
   findApplicationByEventAndUser,
   findApplicationByIdInEvent,
@@ -340,8 +344,7 @@ export async function updateOwnApplicationForEvent(
     const currentEvent = await findManagedEventBySlug(event.slug, client);
     if (!currentEvent || !currentEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
     assertWithinRegistrationWindow(currentEvent);
-    const identityChanged = existing.fullName !== input.fullName || existing.studentNumber !== input.studentNumber ||
-      existing.faculty !== input.faculty || existing.department !== input.department || existing.classYear !== input.classYear;
+    const identityChanged = !sameStudentReviewIdentity(existing, input);
     const emailChanged = existing.universityEmail !== input.universityEmail;
     let updated = await updateEventApplicationFields(client, {
       applicationId: existing.id,
@@ -690,6 +693,10 @@ export async function reviewApplicationStudentStatus(
     throw new AppError('VALIDATION_ERROR', 'İncelenen öğrenci belgesinin kimliği gereklidir.');
   }
   const documentId = body.documentId;
+  if (!isStudentReviewIdentity(body.identity)) {
+    throw new AppError('VALIDATION_ERROR', 'İncelenen kimliğin tüm alanları geçerli olmalıdır.');
+  }
+  const identity = body.identity;
   const decision = body.decision;
   if (decision !== 'verified' && decision !== 'rejected') {
     throw new AppError('VALIDATION_ERROR', 'Karar yalnızca verified veya rejected olabilir.');
@@ -711,6 +718,9 @@ export async function reviewApplicationStudentStatus(
     const application = await lockApplicationByIdInEvent(client, event.id, applicationId);
     if (!application) {
       throw new AppError('NOT_FOUND', 'Başvuru bu etkinlikte bulunamadı.');
+    }
+    if (!sameStudentReviewIdentity(application, identity)) {
+      throw new AppError('CONFLICT', 'Başvuranın kimlik bilgileri değişti. Yenilenen listeyi inceleyin.');
     }
 
     const docs = await listActiveDocumentsForApplication(application.id, client);
