@@ -232,6 +232,30 @@ export async function findApplicationByEventAndUser(
   return result.rows[0] ? mapApplicationRow(result.rows[0]) : null;
 }
 
+// Serialize document changes for one application. Always acquire this lock before
+// changing its documents, including when a scan finishes or a document is deleted.
+export async function lockApplicationForDocuments(
+  client: PoolClient,
+  applicationId: string,
+): Promise<void> {
+  await client.query(
+    'SELECT id FROM event_applications WHERE id = $1::bigint FOR UPDATE',
+    [applicationId],
+  );
+}
+
+export async function lockApplicationByEventAndUser(
+  client: PoolClient,
+  eventId: string,
+  userId: string,
+): Promise<EventApplicationRecord | null> {
+  const locked = await client.query(
+    'SELECT id FROM event_applications WHERE event_id = $1::bigint AND applicant_user_id = $2 FOR UPDATE',
+    [eventId, userId],
+  );
+  return locked.rowCount ? findApplicationByEventAndUser(eventId, userId, client) : null;
+}
+
 export async function findApplicationByIdInEvent(
   eventId: string,
   applicationId: string,

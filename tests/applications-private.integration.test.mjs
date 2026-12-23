@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { readdir, unlink } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +20,37 @@ async function freePort() {
   return port;
 }
 
+// Load the service with the installed Next.js TypeScript compiler so the
+// existing scanner override can be controlled without a network test endpoint.
+function loadDocumentService() {
+  const require = createRequire(import.meta.url);
+  const Module = require('node:module');
+  const { readFileSync } = require('node:fs');
+  const swc = require('next/dist/build/swc');
+  const resolve = Module._resolveFilename;
+  const previous = Module._extensions['.ts'];
+  try {
+    Module._resolveFilename = function (specifier, ...args) {
+      return resolve.call(this, specifier.startsWith('@/') ? join(root, 'src', specifier.slice(2)) : specifier, ...args);
+    };
+    Module._extensions['.ts'] = (module, filename) => {
+      const { code } = swc.transformSync(readFileSync(filename, 'utf8'), {
+        jsc: { parser: { syntax: 'typescript' }, target: 'es2022' },
+        module: { type: 'commonjs' },
+      });
+      module._compile(code, filename);
+    };
+    return {
+      ...require(join(root, 'src/lib/applications/document-service.ts')),
+      pool: require(join(root, 'src/lib/db/pool.ts')).getDatabasePool(),
+    };
+  } finally {
+    Module._resolveFilename = resolve;
+    if (previous) Module._extensions['.ts'] = previous;
+    else delete Module._extensions['.ts'];
+  }
+}
+
 function pdf(marker = '', size) {
   const header = Buffer.from('%PDF-1.7\n' + marker + '\n');
   const tail = Buffer.from('\n%%EOF\n');
@@ -31,6 +65,7 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   assert.ok(connectionString, 'isolated synthetic DATABASE_URL required');
   const url = new URL(connectionString);
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+  assert.equal(url.hostname, '127.0.0.1');
   assert.equal(url.pathname, '/gamejam_g03_integration');
   assert.ok(process.env.PRIVATE_DOCUMENT_STORAGE_DIR, 'external temporary document directory required');
   const pool = new Pool({ connectionString, max: 5 });
@@ -110,7 +145,7 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   await start('dev', 'synthetic_dev');
 
   const accounts = {};
-  for (const [index, label] of ['a', 'b', 'quota', 'organizer', 'other'].entries()) {
+  for (const [index, label] of ['a', 'b', 'quota', 'organizer', 'other', 'race'].entries()) {
     const email = label + '.' + run + '@synthetic.test';
     const password = 'SyntheticPass!123456Aa';
     const ip = '198.51.100.' + (101 + index);
@@ -240,6 +275,135 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   expect(await upload(quota, 'transcript', pdf('', 5 * mb)), 201);
   const quotaError = expect(await upload(quota, 'transcript', pdf()), 400);
   assert.match(quotaError.error.message, /kota/);
+
+  const race = accounts.race;
+  const raceApp = expect(await submit(race, 'race'), 201).detail.application;
+  async function discardRaceDocuments(ids) {
+    if (!ids.length) return;
+    const rows = (await pool.query(
+      'DELETE FROM application_documents WHERE id = ANY($1::bigint[]) RETURNING safe_storage_name',
+      [ids],
+    )).rows;
+    for (const row of rows) {
+      for (const zone of ['quarantine', 'clean']) {
+        await unlink(join(process.env.PRIVATE_DOCUMENT_STORAGE_DIR, zone, row.safe_storage_name))
+          .catch(error => { if (error.code !== 'ENOENT') throw error; });
+      }
+    }
+  }
+
+  await t.test('25 repeated concurrent uploads respect the 25 MB cumulative quota', async () => {
+    const failures = [];
+    for (let round = 0; round < 25; round++) {
+      const seedDoc = expect(await upload(race, 'transcript', pdf('', 10 * mb)), 201).document;
+      const secondSeed = expect(await upload(race, 'student_certificate', pdf('', 10 * mb)), 201).document;
+      const results = await Promise.all([
+        upload(race, 'transcript', pdf('', 3 * mb)),
+        upload(race, 'student_certificate', pdf('', 3 * mb)),
+      ]);
+      const totals = (await pool.query(
+        `SELECT COALESCE(sum(byte_size), 0) AS total,
+          COALESCE(sum(byte_size) FILTER (WHERE is_active AND deleted_at IS NULL), 0) AS active
+          FROM application_documents WHERE application_id = $1`,
+        [raceApp.id],
+      )).rows[0];
+      const total = Number(totals.total);
+      const active = Number(totals.active);
+      if (results.map(r => r.status).sort().join(',') !== '201,400' || total > 25 * mb || active > 20 * mb) {
+        failures.push({ round, statuses: results.map(r => r.status), total, active });
+      }
+      const ids = (await pool.query('SELECT id::text FROM application_documents WHERE application_id = $1',
+        [raceApp.id])).rows.map(row => row.id);
+      await discardRaceDocuments(ids);
+      assert.ok(seedDoc.id && secondSeed.id);
+    }
+    assert.deepEqual(failures, []);
+  });
+
+  await t.test('four simultaneous same-kind uploads never return 500 and leave one active document', async () => {
+    const results = await Promise.all(Array.from({ length: 4 }, () => upload(race, 'transcript', pdf())));
+    const active = (await pool.query(
+      'SELECT count(*)::int AS n FROM application_documents WHERE application_id = $1 AND is_active AND deleted_at IS NULL',
+      [raceApp.id],
+    )).rows[0].n;
+    assert.deepEqual(results.map(r => r.status), [201, 201, 201, 201]);
+    assert.equal(active, 1);
+  });
+
+  async function diskFiles() {
+    const files = [];
+    for (const zone of ['quarantine', 'clean']) {
+      const names = await readdir(join(process.env.PRIVATE_DOCUMENT_STORAGE_DIR, zone)).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      files.push(...names.map(name => zone + '/' + name));
+    }
+    return files.sort();
+  }
+
+  await t.test('replacement and deletion during a scan cannot publish the old document', async () => {
+    const service = loadDocumentService();
+    try {
+      for (const action of ['replace', 'delete']) {
+        let started;
+        let finish;
+        const scanning = new Promise(resolve => { started = resolve; });
+        const gate = new Promise(resolve => { finish = resolve; });
+        const scanner = {
+          name: 'controlled_synthetic', isProductionCapable: false,
+          async scan(request) {
+            started(request.documentId);
+            await gate;
+            return { verdict: 'clean', adapterName: this.name, detail: 'Synthetic clean', scannedAt: new Date().toISOString() };
+          },
+        };
+        const uploading = service.uploadOwnApplicationDocument({ userId: race.id }, slugs[0], {
+          documentKind: 'transcript', originalFilename: 'synthetic.pdf', declaredMimeType: 'application/pdf', buffer: pdf(),
+        }, scanner);
+        const id = await Promise.race([scanning, uploading.then(() => { throw new Error('scan did not start'); })]);
+        try {
+          if (action === 'replace') expect(await upload(race, 'transcript', pdf('replacement')), 201);
+          else expect(await request(docPath(slugs[0], id), { method: 'DELETE', cookie: organizer.cookie }), 200);
+        } finally {
+          finish();
+        }
+        const result = await uploading;
+        assert.equal(result.isActive, false);
+        assert.equal(result.accessible, false);
+        expect(await request(docPath(slugs[0], id), { cookie: race.cookie }), 404);
+        const row = (await pool.query('SELECT safe_storage_name, storage_zone, deleted_at FROM application_documents WHERE id = $1', [id])).rows[0];
+        assert.equal(row.storage_zone, 'deleted');
+        assert.ok(row.deleted_at);
+        assert.ok(!(await diskFiles()).some(path => path.endsWith('/' + row.safe_storage_name)));
+      }
+    } finally {
+      await service.pool.end();
+    }
+  });
+
+  await t.test('rejected requests and failed database writes leave no orphan files', async () => {
+    const before = await diskFiles();
+    expect(await upload(quota, 'transcript', pdf()), 400);
+    assert.deepEqual(await diskFiles(), before);
+    await pool.query(`CREATE FUNCTION synthetic_reject_document() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.original_filename = 'synthetic-failure.pdf' THEN RAISE EXCEPTION 'synthetic test failure'; END IF;
+        RETURN NEW;
+      END $$`);
+    try {
+      await pool.query('CREATE TRIGGER synthetic_reject_document BEFORE INSERT ON application_documents FOR EACH ROW EXECUTE FUNCTION synthetic_reject_document()');
+      expect(await upload(race, 'transcript', pdf(), 'application/pdf', 'synthetic-failure.pdf'), 500);
+      assert.deepEqual(await diskFiles(), before);
+    } finally {
+      await pool.query('DROP TRIGGER IF EXISTS synthetic_reject_document ON application_documents');
+      await pool.query('DROP FUNCTION synthetic_reject_document()');
+    }
+    const known = new Set((await pool.query(
+      "SELECT storage_relative_path FROM application_documents WHERE storage_zone IN ('quarantine', 'private_clean')",
+    )).rows.map(row => row.storage_relative_path));
+    assert.deepEqual((await diskFiles()).filter(path => !known.has(path)), []);
+  });
 
   const tokenRows = await pool.query(
     "SELECT application_id::text, body_text FROM email_outbox WHERE event_id = $1 AND message_type = 'email_verification' ORDER BY id",

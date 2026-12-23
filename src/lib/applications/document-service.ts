@@ -5,7 +5,8 @@ import { AppError, toAppError } from '@/lib/errors/app-error';
 import { findManagedEventBySlug } from '@/lib/events/event-management-repository';
 import {
   deactivateActiveDocumentOfKind,
-  findApplicationByEventAndUser,
+  lockApplicationByEventAndUser,
+  lockApplicationForDocuments,
   findDocumentByIdInEvent,
   insertQuarantinedDocument,
   softDeleteDocumentById,
@@ -22,6 +23,7 @@ import {
 import {
   promoteQuarantineDocumentToClean,
   readCleanPrivateDocumentFile,
+  restoreCleanDocumentToQuarantine,
   removePrivateDocumentFile,
   writeQuarantineDocumentFile,
 } from '@/lib/applications/private-storage';
@@ -69,43 +71,39 @@ export async function uploadOwnApplicationDocument(
     buffer: input.buffer,
   });
 
-  const application = await findApplicationByEventAndUser(event.id, principal.userId);
-  if (!application) {
-    throw new AppError('NOT_FOUND', 'Belge yüklemeden önce etkinlik başvurusunu oluşturmalısınız.');
-  }
-  if (application.applicationStatus !== 'draft' && application.applicationStatus !== 'submitted') {
-    throw new AppError('FORBIDDEN', 'Bu aşamadaki başvuruya yeni belge yüklenemez.');
-  }
-
-  const [otherActiveBytes, cumulativeUserEventBytes] = await Promise.all([
-    sumActiveDocumentBytesForApplicationExcludingKind(application.id, documentKind),
-    sumCumulativeUserEventUploadBytes(event.id, principal.userId),
-  ]);
-
-  if (otherActiveBytes + validated.byteSize > APPLICATION_ACTIVE_QUOTA_BYTES) {
-    throw new AppError('VALIDATION_ERROR', 'Başvuru belge kotası (20 MB) aşıldı.');
-  }
-  if (cumulativeUserEventBytes + validated.byteSize > USER_EVENT_UPLOAD_QUOTA_BYTES) {
-    throw new AppError('VALIDATION_ERROR', 'Etkinlik kullanıcı belge yükleme kotası (25 MB) aşıldı.');
-  }
-
-  // 1. Write strictly to isolated local quarantine directory outside Git and public/
-  const { storageRelativePath: quarantineRelPath } = await writeQuarantineDocumentFile(
-    validated.safeStorageName,
-    input.buffer,
-  );
-
   const pool = getDatabasePool();
   const client = await pool.connect();
   const replacedFilesToRemove: string[] = [];
-  let createdDocId: string | null = null;
+  let quarantineRelPath: string | null = null;
+  let applicationId: string;
+  let createdDocId: string;
 
   try {
     await client.query('BEGIN');
+    const application = await lockApplicationByEventAndUser(client, event.id, principal.userId);
+    if (!application) {
+      throw new AppError('NOT_FOUND', 'Belge yüklemeden önce etkinlik başvurusunu oluşturmalısınız.');
+    }
+    if (application.applicationStatus !== 'draft' && application.applicationStatus !== 'submitted') {
+      throw new AppError('FORBIDDEN', 'Bu aşamadaki başvuruya yeni belge yüklenemez.');
+    }
+    applicationId = application.id;
+
+    const otherActiveBytes = await sumActiveDocumentBytesForApplicationExcludingKind(applicationId, documentKind, client);
+    const cumulativeUserEventBytes = await sumCumulativeUserEventUploadBytes(event.id, principal.userId, client);
+    if (otherActiveBytes + validated.byteSize > APPLICATION_ACTIVE_QUOTA_BYTES) {
+      throw new AppError('VALIDATION_ERROR', 'Başvuru belge kotası (20 MB) aşıldı.');
+    }
+    if (cumulativeUserEventBytes + validated.byteSize > USER_EVENT_UPLOAD_QUOTA_BYTES) {
+      throw new AppError('VALIDATION_ERROR', 'Etkinlik kullanıcı belge yükleme kotası (25 MB) aşıldı.');
+    }
+
+    const written = await writeQuarantineDocumentFile(validated.safeStorageName, input.buffer);
+    quarantineRelPath = written.storageRelativePath;
 
     const deactivated = await deactivateActiveDocumentOfKind(
       client,
-      application.id,
+      applicationId,
       documentKind,
       principal.userId,
     );
@@ -114,7 +112,7 @@ export async function uploadOwnApplicationDocument(
     }
 
     const inserted = await insertQuarantinedDocument(client, {
-      applicationId: application.id,
+      applicationId,
       eventId: event.id,
       ownerUserId: principal.userId,
       documentKind,
@@ -149,7 +147,7 @@ export async function uploadOwnApplicationDocument(
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
-    await removePrivateDocumentFile(quarantineRelPath).catch(() => {});
+    if (quarantineRelPath) await removePrivateDocumentFile(quarantineRelPath).catch(() => {});
     if (error instanceof AppError) {
       throw error;
     }
@@ -184,27 +182,37 @@ export async function uploadOwnApplicationDocument(
     };
   }
 
-  let finalRelativePath = quarantineRelPath;
-  let finalZone: 'quarantine' | 'private_clean' = 'quarantine';
-  let effectiveVerdict = scanResult.verdict;
-  let effectiveDetail = scanResult.detail;
-
-  if (effectiveVerdict === 'clean') {
-    try {
-      const promoted = await promoteQuarantineDocumentToClean(validated.safeStorageName);
-      finalRelativePath = promoted.storageRelativePath;
-      finalZone = 'private_clean';
-    } catch {
-      effectiveVerdict = 'error';
-      finalZone = 'quarantine';
-      finalRelativePath = quarantineRelPath;
-      effectiveDetail = 'Temiz alana taşıma başarısız; belge karantinada kapalı (fail-closed).';
-    }
-  }
-
+  // Scanning runs without a database lock. Reacquire the application lock before
+  // moving any file or publishing the result, so replacement and deletion win
+  // when they have already committed.
   const updateClient = await pool.connect();
+  let promotedPath: string | null = null;
   try {
     await updateClient.query('BEGIN');
+    await lockApplicationForDocuments(updateClient, applicationId);
+    const current = await findDocumentByIdInEvent(event.id, createdDocId, updateClient);
+    if (!current) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
+    if (!current.isActive || current.deletedAt !== null) {
+      await updateClient.query('COMMIT');
+      await removePrivateDocumentFile(quarantineRelPath).catch(() => {});
+      return toPublicDocumentMetadata(current);
+    }
+
+    let finalRelativePath = quarantineRelPath;
+    let finalZone: 'quarantine' | 'private_clean' = 'quarantine';
+    let effectiveVerdict = scanResult.verdict;
+    let effectiveDetail = scanResult.detail;
+    if (effectiveVerdict === 'clean') {
+      try {
+        const promoted = await promoteQuarantineDocumentToClean(validated.safeStorageName);
+        promotedPath = promoted.storageRelativePath;
+        finalRelativePath = promotedPath;
+        finalZone = 'private_clean';
+      } catch {
+        effectiveVerdict = 'error';
+        effectiveDetail = 'Temiz alana taşıma başarısız; belge karantinada kapalı (fail-closed).';
+      }
+    }
 
     const finalized = await updateDocumentScanOutcome(updateClient, {
       documentId: createdDocId,
@@ -218,7 +226,7 @@ export async function uploadOwnApplicationDocument(
 
     if (documentKind === 'student_certificate' && effectiveVerdict === 'clean') {
       await updateStudentStatusVerification(updateClient, {
-        applicationId: application.id,
+        applicationId,
         status: 'pending_review',
         reviewedBy: null,
         note: '',
@@ -246,10 +254,13 @@ export async function uploadOwnApplicationDocument(
     await updateClient.query('COMMIT');
     return toPublicDocumentMetadata(finalized);
   } catch (error) {
-    await updateClient.query('ROLLBACK');
-    if (error instanceof AppError) {
-      throw error;
+    // Restore the quarantine file while the application lock is still held.
+    try {
+      if (promotedPath) await restoreCleanDocumentToQuarantine(validated.safeStorageName);
+    } finally {
+      await updateClient.query('ROLLBACK');
     }
+    if (error instanceof AppError) throw error;
     throw toAppError(error, 'INTERNAL', 'Belge tarama sonucu kaydedilemedi.');
   } finally {
     updateClient.release();
@@ -276,7 +287,7 @@ export async function downloadAuthorizedApplicationDocument(
   }
 
   const doc = await findDocumentByIdInEvent(event.id, documentId);
-  if (!doc || doc.deletedAt !== null) {
+  if (!doc || !doc.isActive || doc.deletedAt !== null) {
     await insertAuditLog({
       actorUserId: principal.userId,
       action: 'document:download',
@@ -373,7 +384,7 @@ export async function deleteAuthorizedApplicationDocument(
   }
 
   const doc = await findDocumentByIdInEvent(event.id, documentId);
-  if (!doc || doc.deletedAt !== null) {
+  if (!doc || !doc.isActive || doc.deletedAt !== null) {
     throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
   }
 
@@ -402,7 +413,10 @@ export async function deleteAuthorizedApplicationDocument(
 
   try {
     await client.query('BEGIN');
-    await softDeleteDocumentById(client, doc.id, principal.userId);
+    await lockApplicationForDocuments(client, doc.applicationId);
+    const deleted = await softDeleteDocumentById(client, doc.id, principal.userId);
+    if (!deleted) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
+    doc.storageRelativePath = deleted.storageRelativePath;
     await insertAuditLog(
       {
         actorUserId: principal.userId,

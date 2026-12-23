@@ -113,6 +113,17 @@ export async function promoteQuarantineDocumentToClean(
   return { storageRelativePath: nextRelativePath };
 }
 
+export async function restoreCleanDocumentToQuarantine(safeStorageName: string): Promise<void> {
+  if (!SAFE_NAME_PATTERN.test(safeStorageName)) {
+    throw new AppError('VALIDATION_ERROR', 'Geçersiz güvenli belge adı.');
+  }
+  const root = resolvePrivateStorageRoot();
+  await rename(
+    resolveScopedPath(root, `clean/${safeStorageName}`),
+    resolveScopedPath(root, `quarantine/${safeStorageName}`),
+  );
+}
+
 export async function readCleanPrivateDocumentFile(storageRelativePath: string): Promise<Buffer> {
   if (!SAFE_CLEAN_REL_PATH_PATTERN.test(storageRelativePath)) {
     throw new AppError('FORBIDDEN', 'Yalnızca temiz tarama alanındaki özel belgeler okunabilir.');
