@@ -196,12 +196,30 @@ test('synthetic applicant and organizer sign-in retain session and event authori
   const returnedApplicantHtml = await returnedApplicantPage.text();
   assert.equal(returnedApplicantPage.status, 200);
   assert.match(returnedApplicantHtml, /Başvuru Formu/);
+  assert.match(returnedApplicantHtml, /Çıkış yap/);
   const applicantOrganizerAccess = await authRequest(
     baseUrl,
     `/api/organizer/events/${event.slug}/applications`,
     { cookie: applicantCookie },
   );
   assert.equal(applicantOrganizerAccess.response.status, 403);
+
+  const applicantSignOut = await authRequest(baseUrl, '/api/auth/sign-out', {
+    method: 'POST',
+    cookie: applicantCookie,
+    ip: accounts.applicant.ip,
+    body: {},
+  });
+  assert.equal(applicantSignOut.response.status, 200, `applicant sign-out failed: ${applicantSignOut.text}`);
+  const applicantAfterSignOut = await authRequest(baseUrl, '/api/me', { cookie: applicantCookie });
+  assert.equal(applicantAfterSignOut.response.status, 401, 'applicant session must be revoked by standard sign-out');
+  const applicantLoginAfterSignOut = await fetch(`${baseUrl}${applicantReturnTo}`, {
+    headers: { cookie: applicantCookie },
+  });
+  const applicantLoginAfterSignOutHtml = await applicantLoginAfterSignOut.text();
+  assert.equal(applicantLoginAfterSignOut.status, 200);
+  assert.match(applicantLoginAfterSignOutHtml, /Başvuru sahibi olarak giriş yap/);
+  assert.doesNotMatch(applicantLoginAfterSignOutHtml, /Başvuru Formu/);
 
   const organizerPage = await fetch(`${baseUrl}/organizer/events`);
   const organizerHtml = await organizerPage.text();
@@ -222,4 +240,31 @@ test('synthetic applicant and organizer sign-in retain session and event authori
   );
   assert.equal(organizerApplicationAccess.response.status, 200);
   assert.deepEqual(organizerApplicationAccess.json.applications, []);
+  const authenticatedOrganizerPage = await fetch(`${baseUrl}/organizer/events`, {
+    headers: { cookie: organizerCookie },
+  });
+  const authenticatedOrganizerHtml = await authenticatedOrganizerPage.text();
+  assert.equal(authenticatedOrganizerPage.status, 200);
+  assert.match(authenticatedOrganizerHtml, /Çıkış yap/);
+
+  const organizerSignOut = await authRequest(baseUrl, '/api/auth/sign-out', {
+    method: 'POST',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: {},
+  });
+  assert.equal(organizerSignOut.response.status, 200, `organizer sign-out failed: ${organizerSignOut.text}`);
+  const organizerAfterSignOut = await authRequest(baseUrl, '/api/me', { cookie: organizerCookie });
+  assert.equal(organizerAfterSignOut.response.status, 401, 'organizer session must be revoked by standard sign-out');
+  const organizerLoginAfterSignOut = await fetch(`${baseUrl}/organizer/events`, {
+    headers: { cookie: organizerCookie },
+  });
+  const organizerLoginAfterSignOutHtml = await organizerLoginAfterSignOut.text();
+  assert.equal(organizerLoginAfterSignOut.status, 200);
+  assert.match(organizerLoginAfterSignOutHtml, /Organizatör girişi/);
+  assert.match(organizerLoginAfterSignOutHtml, /Organizatör olarak giriş yap/);
+
+  const otherAccountAfterSignOut = await signIn('applicant', applicantReturnTo);
+  const otherAccountMe = await authRequest(baseUrl, '/api/me', { cookie: otherAccountAfterSignOut });
+  assert.equal(otherAccountMe.response.status, 200, 'a different synthetic account must sign in after sign-out');
 });
