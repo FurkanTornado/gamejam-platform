@@ -1,0 +1,60 @@
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.unit {
+  padding: 10px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--ev-band, var(--surface-band));
+  border: 1px solid var(--ev-border, var(--border-subtle));
+  text-align: center;
+}
+
+.value {
+  display: block;
+  font-family: var(--ev-font, var(--font-display));
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(1.2rem, 2.2vw, 1.55rem);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--ev-text, var(--text-primary));
+}
+
+.label {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ev-muted, var(--text-muted));
+}
+
+.caption {
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  color: var(--ev-muted, var(--text-muted));
+}
+
+.doneMessage {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--ev-accent-soft, var(--accent-soft));
+  border: 1px solid var(--ev-border, var(--border-subtle));
+  color: var(--ev-text, var(--text-primary));
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.inlineText {
+  margin: 0;
+  color: var(--ev-muted, var(--text-muted));
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.inlineText strong {
+  color: var(--ev-accent, var(--accent-primary));
+}
