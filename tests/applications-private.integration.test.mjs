@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const next = fileURLToPath(new URL('../node_modules/next/dist/bin/next', import.meta.url));
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+function pdf(marker = '', size) {
+  const header = Buffer.from('%PDF-1.7\n' + marker + '\n');
+  const tail = Buffer.from('\n%%EOF\n');
+  const result = Buffer.alloc(size ?? header.length + tail.length, 0x20);
+  header.copy(result);
+  tail.copy(result, result.length - tail.length);
+  return result;
+}
+
+test('G03: HTTP and PostgreSQL enforce application, private document, verification and organizer boundaries', async t => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, 'isolated synthetic DATABASE_URL required');
+  const url = new URL(connectionString);
+  assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+  assert.equal(url.pathname, '/gamejam_g03_integration');
+  assert.ok(process.env.PRIVATE_DOCUMENT_STORAGE_DIR, 'external temporary document directory required');
+  const pool = new Pool({ connectionString, max: 5 });
+  let child;
+  let base;
+  let logs = '';
+
+  async function stop() {
+    if (!child || child.exitCode !== null) return;
+    const running = child;
+    child = undefined;
+    await new Promise(resolve => {
+      const timer = setTimeout(() => running.kill('SIGKILL'), 5000);
+      running.once('exit', () => { clearTimeout(timer); resolve(); });
+      running.kill('SIGTERM');
+    });
+  }
+  t.after(async () => { await stop(); await pool.end(); });
+
+  async function start(mode, scanner) {
+    const port = await freePort();
+    base = 'http://127.0.0.1:' + port;
+    logs = '';
+    child = spawn(process.execPath, [next, mode, '--hostname', '127.0.0.1', '--port', String(port)], {
+      cwd: root,
+      env: { ...process.env, NODE_ENV: mode === 'dev' ? 'development' : 'production',
+        APP_ENV: mode === 'dev' ? 'development' : 'production',
+        DOCUMENT_SCANNER_ADAPTER: scanner, BETTER_AUTH_URL: base, NEXT_TELEMETRY_DISABLED: '1',
+        BETTER_AUTH_SECRET: 'synthetic-g03-private-test-secret-32chars' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { logs = (logs + chunk).slice(-5000); });
+    for (let i = 0; i < 120; i++) {
+      if (child.exitCode !== null) throw new Error('Next exited: ' + logs);
+      try {
+        const response = await fetch(base + '/api/me', { signal: AbortSignal.timeout(3000) });
+        if (response.status === 401) return;
+      } catch {}
+      await delay(250);
+    }
+    throw new Error('Next failed to start: ' + logs);
+  }
+
+  async function request(path, { method = 'GET', cookie, body, ip } = {}) {
+    const headers = new Headers({ origin: base });
+    if (cookie) headers.set('cookie', cookie);
+    if (ip) headers.set('x-forwarded-for', ip);
+    if (body !== undefined && !(body instanceof FormData)) headers.set('content-type', 'application/json');
+    const response = await fetch(base + path, { method, headers,
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+    const bytes = Buffer.from(await response.arrayBuffer());
+    let json;
+    try { json = JSON.parse(bytes.toString()); } catch {}
+    return { status: response.status, bytes, json,
+      cookie: (response.headers.getSetCookie?.() ?? []).map(c => c.split(';')[0]).join('; ') };
+  }
+
+  function expect(result, status) {
+    assert.equal(result.status, status, result.json?.error?.message ?? 'unexpected HTTP status');
+    return result.json;
+  }
+
+  const run = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const slugs = ['g03-main-' + run, 'g03-other-' + run];
+  const seed = (await pool.query("SELECT settings FROM events WHERE slug = 'yerel-game-jam-yayinlandi'")).rows[0];
+  assert.ok(seed);
+  const eventIds = [];
+  for (const slug of slugs) {
+    const row = (await pool.query(
+      'INSERT INTO events (slug, name, event_year, description, event_date, status, settings) ' +
+      "VALUES ($1, $1, 2026, 'Synthetic fixture', '2026-10-17', 'published', $2) RETURNING id::text",
+      [slug, seed.settings],
+    )).rows[0];
+    eventIds.push(row.id);
+  }
+  await start('dev', 'synthetic_dev');
+
+  const accounts = {};
+  for (const [index, label] of ['a', 'b', 'quota', 'organizer', 'other'].entries()) {
+    const email = label + '.' + run + '@synthetic.test';
+    const password = 'SyntheticPass!123456Aa';
+    const ip = '198.51.100.' + (101 + index);
+    const signup = await request('/api/auth/sign-up/email', {
+      method: 'POST', ip, body: { name: 'Synthetic ' + label, email, password },
+    });
+    const user = expect(signup, 200).user;
+    await pool.query("UPDATE user_profiles SET account_status = 'active' WHERE user_id = $1", [user.id]);
+    const login = await request('/api/auth/sign-in/email', { method: 'POST', ip, body: { email, password } });
+    expect(login, 200);
+    assert.match(login.cookie, /better-auth\.session_token=/);
+    accounts[label] = { id: user.id, cookie: login.cookie };
+  }
+  const { a, b, quota, organizer, other } = accounts;
+  await pool.query(
+    "INSERT INTO event_memberships (event_id, user_id, role_code, assigned_by) VALUES " +
+    "($1, $2, 'organizer', $2), ($3, $4, 'organizer', $4)",
+    [eventIds[0], organizer.id, eventIds[1], other.id],
+  );
+
+  const appPath = '/api/events/' + slugs[0] + '/applications/me';
+  const input = label => ({
+    fullName: 'Synthetic ' + label, studentNumber: 'SYN_' + label + run,
+    phone: '+905551112233', universityEmail: label + '.' + run + '@baun.edu.tr',
+    faculty: 'Mühendislik Fakültesi', department: 'Bilgisayar Mühendisliği',
+    classYear: 3, gpa: 3.25, category: seed.settings.categories?.[0]?.name ?? 'Synthetic Category',
+  });
+  const submit = (account, label) => request(appPath, { method: 'POST', cookie: account.cookie, body: input(label) });
+  const appA = expect(await submit(a, 'a'), 201).detail.application;
+  expect(await submit(a, 'a'), 409);
+  const concurrent = await Promise.all([submit(b, 'b'), submit(b, 'b')]);
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [201, 409]);
+  const appB = concurrent.find(r => r.status === 201).json.detail.application;
+  expect(await submit(quota, 'quota'), 201);
+  const edited = expect(await request(appPath, {
+    method: 'PATCH', cookie: a.cookie, body: { ...input('a'), fullName: 'Synthetic Edited' },
+  }), 200).detail.application;
+  assert.equal(edited.id, appA.id);
+  assert.equal(edited.fullName, 'Synthetic Edited');
+  const counts = await pool.query(
+    'SELECT applicant_user_id, count(*)::int AS n FROM event_applications WHERE event_id = $1 GROUP BY applicant_user_id',
+    [eventIds[0]],
+  );
+  assert.equal(counts.rows.length, 3);
+  assert.ok(counts.rows.every(row => row.n === 1));
+
+  async function upload(account, kind, bytes, type = 'application/pdf', name = 'synthetic.pdf') {
+    const form = new FormData();
+    form.set('documentKind', kind);
+    form.set('file', new Blob([bytes], { type }), name);
+    return request(appPath + '/documents', { method: 'POST', cookie: account.cookie, body: form });
+  }
+  const transcript = expect(await upload(b, 'transcript', pdf()), 201).document;
+  const certificate = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+  assert.equal(transcript.scanStatus, 'clean');
+  assert.equal(certificate.scanStatus, 'clean');
+  assert.match(transcript.safeStorageName, /^[a-f0-9]{32}\.pdf$/);
+  const docPath = (slug, id) => '/api/events/' + slug + '/documents/' + id;
+  for (const doc of [transcript, certificate]) {
+    const path = docPath(slugs[0], doc.id);
+    for (const [account, expected, slug] of [
+      [a, 403, slugs[0]], [null, 401, slugs[0]], [other, 403, slugs[0]], [b, 404, slugs[1]],
+    ]) {
+      for (const method of ['GET', 'DELETE']) {
+        const result = await request(docPath(slug, doc.id), { method, cookie: account?.cookie });
+        expect(result, expected);
+        assert.deepEqual(Object.keys(result.json), ['error']);
+        assert.deepEqual(Object.keys(result.json.error).sort(), ['code', 'message']);
+        for (const value of [doc.safeStorageName, doc.sha256, doc.originalFilename])
+          assert.ok(!result.bytes.toString().includes(value));
+      }
+    }
+    for (const account of [b, organizer]) {
+      const result = await request(path, { cookie: account.cookie });
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.bytes, pdf());
+    }
+  }
+  const unchanged = await pool.query('SELECT count(*)::int AS n FROM application_documents WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL',
+    [[transcript.id, certificate.id]]);
+  assert.equal(unchanged.rows[0].n, 2);
+
+  const listPath = '/api/organizer/events/' + slugs[0] + '/applications';
+  const reviewPath = listPath + '/' + appB.id + '/student-status';
+  const dispatchPath = '/api/organizer/events/' + slugs[0] + '/outbox/dispatch';
+  for (const account of [a, other, null]) {
+    const status = account ? 403 : 401;
+    expect(await request(listPath, { cookie: account?.cookie }), status);
+    expect(await request(reviewPath, { method: 'PATCH', cookie: account?.cookie, body: { decision: 'verified' } }), status);
+    expect(await request(dispatchPath, { method: 'POST', cookie: account?.cookie }), status);
+  }
+  assert.equal(expect(await request(listPath, { cookie: organizer.cookie }), 200).applications.length, 3);
+  assert.deepEqual(expect(await request('/api/organizer/events/' + slugs[1] + '/applications', {
+    cookie: other.cookie,
+  }), 200).applications, []);
+  expect(await request('/api/organizer/events/' + slugs[1] + '/applications/' + appB.id + '/student-status', {
+    method: 'PATCH', cookie: other.cookie, body: { decision: 'verified' },
+  }), 404);
+  assert.equal(expect(await request(reviewPath, {
+    method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified' },
+  }), 200).application.studentStatusVerification, 'verified');
+
+  for (const [account, method, doc] of [[b, 'DELETE', transcript], [organizer, 'DELETE', certificate]]) {
+    expect(await request(docPath(slugs[0], doc.id), { method, cookie: account.cookie }), 200);
+  }
+
+  for (const [marker, verdict] of [['SYNTHETIC-SCAN-REJECT', 'rejected'], ['SYNTHETIC-SCAN-ERROR', 'error']]) {
+    const doc = expect(await upload(a, 'transcript', pdf(marker)), 201).document;
+    assert.equal(doc.scanStatus, verdict);
+    assert.equal(doc.storageZone, 'quarantine');
+    expect(await request(docPath(slugs[0], doc.id), { cookie: a.cookie }), 403);
+    expect(await request(docPath(slugs[0], doc.id), { cookie: organizer.cookie }), 403);
+    if (verdict === 'error') {
+      await pool.query("UPDATE application_documents SET scan_status = 'pending' WHERE id = $1", [doc.id]);
+      expect(await request(docPath(slugs[0], doc.id), { cookie: a.cookie }), 403);
+      expect(await request(docPath(slugs[0], doc.id), { cookie: organizer.cookie }), 403);
+    }
+  }
+  expect(await upload(quota, 'invalid', pdf()), 400);
+  expect(await upload(quota, 'transcript', pdf(), 'text/plain'), 400);
+  expect(await upload(quota, 'transcript', Buffer.from('not a PDF')), 400);
+  expect(await upload(quota, 'transcript', Buffer.from('%PDF-1.7\nmissing trailer')), 400);
+  const mb = 1024 * 1024;
+  expect(await upload(quota, 'transcript', pdf('', 10 * mb + 1)), 400);
+  assert.equal(expect(await upload(quota, 'transcript', pdf('', 10 * mb)), 201).document.byteSize, 10 * mb);
+  expect(await upload(quota, 'student_certificate', pdf('', 10 * mb)), 201);
+  expect(await upload(quota, 'transcript', pdf('', 5 * mb)), 201);
+  const quotaError = expect(await upload(quota, 'transcript', pdf()), 400);
+  assert.match(quotaError.error.message, /kota/);
+
+  const tokenRows = await pool.query(
+    "SELECT application_id::text, body_text FROM email_outbox WHERE event_id = $1 AND message_type = 'email_verification' ORDER BY id",
+    [eventIds[0]],
+  );
+  const tokenFor = id => tokenRows.rows.find(r => r.application_id === id).body_text.match(/Doğrulama kodu: ([a-f0-9]{48})/)[1];
+  const verify = (account, token) => request(appPath + '/verify-email', {
+    method: 'POST', cookie: account.cookie, body: { token },
+  });
+  expect(await verify(a, tokenFor(appB.id)), 403);
+  expect(await verify(a, tokenFor(appA.id)), 200);
+  expect(await verify(a, tokenFor(appA.id)), 400);
+  await pool.query(
+    "UPDATE application_email_verifications SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE application_id = $1",
+    [appB.id],
+  );
+  expect(await verify(b, tokenFor(appB.id)), 400);
+
+  const outbox = (await pool.query('SELECT id::text FROM email_outbox WHERE event_id = $1 ORDER BY id LIMIT 1', [eventIds[0]])).rows[0].id;
+  await pool.query("UPDATE email_outbox SET status = 'retry_scheduled', attempt_count = 1, next_attempt_at = now() WHERE id = $1", [outbox]);
+  expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
+  await pool.query("UPDATE email_outbox SET status = 'retry_scheduled', sent_at = NULL, next_attempt_at = now() WHERE id = $1", [outbox]);
+  expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
+  expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
+  const delivery = (await pool.query(
+    "SELECT o.status, count(m.id)::int AS deliveries FROM email_outbox o LEFT JOIN synthetic_local_mailbox_messages m ON m.outbox_id = o.id WHERE o.id = $1 GROUP BY o.id",
+    [outbox],
+  )).rows[0];
+  assert.deepEqual(delivery, { status: 'sent', deliveries: 1 });
+
+  await pool.query("UPDATE events SET registration_close_date = current_date - 1 WHERE id = $1", [eventIds[0]]);
+  expect(await submit(a, 'a'), 400);
+  expect(await request(appPath, { method: 'PATCH', cookie: a.cookie, body: input('a') }), 400);
+  await pool.query("UPDATE events SET registration_close_date = NULL WHERE id = $1", [eventIds[0]]);
+
+  await stop();
+  await start('dev', '');
+  const unconfigured = expect(await upload(a, 'transcript', pdf()), 201).document;
+  assert.equal(unconfigured.scanStatus, 'error');
+  assert.equal(unconfigured.scanAdapter, 'unconfigured_fail_closed');
+  expect(await request(docPath(slugs[0], unconfigured.id), { cookie: a.cookie }), 403);
+
+  await stop();
+  await start('start', 'synthetic_dev');
+  const production = expect(await upload(a, 'transcript', pdf()), 201).document;
+  assert.equal(production.scanStatus, 'error');
+  assert.equal(production.scanAdapter, 'unconfigured_fail_closed');
+  expect(await request(docPath(slugs[0], production.id), { cookie: a.cookie }), 403);
+  expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 403);
+});

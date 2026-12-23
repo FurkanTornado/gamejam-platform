@@ -70,13 +70,15 @@ test('organizer application config drives persisted synthetic application fields
     ['127.0.0.1', 'localhost', '[::1]'].includes(databaseUrl.hostname),
     'the application config test only accepts a loopback PostgreSQL host',
   );
-  assert.equal(
-    databaseUrl.pathname,
-    '/gamejam_g03_config',
+  assert.ok(
+    ['/gamejam_g03_config', '/gamejam_g03_integration'].includes(databaseUrl.pathname),
     'the application config test only accepts its dedicated synthetic database',
   );
 
   const pool = new Pool({ connectionString, max: 4 });
+  const createdUserIds = [];
+  let originalConfig;
+  let eventId;
   let child;
   let logs = '';
   t.after(async () => {
@@ -87,6 +89,20 @@ test('organizer application config drives persisted synthetic application fields
         delay(5000).then(() => child.kill('SIGKILL')),
       ]);
     }
+    if (eventId) {
+      if (originalConfig) {
+        await pool.query(
+          'UPDATE event_application_configs SET faculties_departments = $2, field_config = $3, updated_by = $4, updated_at = $5 WHERE event_id = $1',
+          [eventId, originalConfig.faculties_departments, originalConfig.field_config, originalConfig.updated_by, originalConfig.updated_at],
+        );
+      } else {
+        await pool.query('DELETE FROM event_application_configs WHERE event_id = $1', [eventId]);
+      }
+    }
+    if (createdUserIds.length) {
+      await pool.query('DELETE FROM audit_logs WHERE actor_user_id = ANY($1::text[])', [createdUserIds]);
+      await pool.query('DELETE FROM "user" WHERE id = ANY($1::text[])', [createdUserIds]);
+    }
     await pool.end();
   });
 
@@ -94,6 +110,8 @@ test('organizer application config drives persisted synthetic application fields
     `SELECT id::text, slug, settings FROM events WHERE slug = 'yerel-game-jam-yayinlandi'`,
   )).rows[0];
   assert.ok(event, 'the seeded published synthetic event must exist');
+  eventId = event.id;
+  originalConfig = (await pool.query('SELECT * FROM event_application_configs WHERE event_id = $1', [eventId])).rows[0];
 
   const port = await reservePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -128,6 +146,7 @@ test('organizer application config drives persisted synthetic application fields
     assert.equal(signedUp.response.status, 200, `${role} synthetic sign-up failed: ${signedUp.text}`);
     assert.ok(signedUp.json?.user?.id, `${role} synthetic user id missing`);
     const userId = signedUp.json.user.id;
+    createdUserIds.push(userId);
     await pool.query(
       `UPDATE user_profiles SET account_status = 'active', updated_at = CURRENT_TIMESTAMP WHERE user_id = $1`,
       [userId],

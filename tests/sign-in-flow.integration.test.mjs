@@ -81,9 +81,8 @@ test('synthetic applicant and organizer sign-in retain session and event authori
     ['127.0.0.1', 'localhost', '[::1]'].includes(databaseUrl.hostname),
     'the sign-in regression test only accepts a loopback PostgreSQL host',
   );
-  assert.equal(
-    databaseUrl.pathname,
-    '/gamejam_g03_login',
+  assert.ok(
+    ['/gamejam_g03_login', '/gamejam_g03_integration'].includes(databaseUrl.pathname),
     'the sign-in regression test only accepts its dedicated synthetic database',
   );
 

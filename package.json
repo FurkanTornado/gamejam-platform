@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs",
-    "test:integration": "node --test tests/*.integration.test.mjs"
+    "test:integration": "node --test --test-concurrency=1 tests/*.integration.test.mjs"
   },
   "dependencies": {
     "better-auth": "1.7.30",
