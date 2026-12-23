@@ -46,6 +46,7 @@ export function OrganizerApplicationsPanel({
 
   async function submitStudentStatusReview(
     applicationId: string,
+    documentId: string,
     decision: 'verified' | 'rejected',
   ) {
     setBusy(true);
@@ -59,12 +60,14 @@ export function OrganizerApplicationsPanel({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             decision,
+            documentId,
             note: notesByAppId[applicationId] ?? '',
           }),
         },
       );
       const payload = (await response.json()) as { error?: { message?: string } };
       if (!response.ok) {
+        if (response.status === 409) await refreshApplications();
         setErrorMessage(payload.error?.message ?? 'İnceleme kararı kaydedilemedi.');
         return;
       }
@@ -163,7 +166,9 @@ export function OrganizerApplicationsPanel({
           <p>Bu etkinlik için henüz sentetik başvuru yok.</p>
         ) : (
           <div className="management-stack">
-            {applications.map(({ application, documents }) => (
+            {applications.map(({ application, documents }) => {
+              const certificate = documents.find(doc => doc.documentKind === 'student_certificate' && doc.accessible);
+              return (
               <article className="event-info-card" key={application.id}>
                 <h3>
                   #{application.id} — {application.fullName} ({application.studentNumber})
@@ -224,22 +229,23 @@ export function OrganizerApplicationsPanel({
                   <button
                     className="hero-cta"
                     type="button"
-                    disabled={busy}
-                    onClick={() => submitStudentStatusReview(application.id, 'verified')}
+                    disabled={busy || !certificate}
+                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, 'verified')}
                   >
                     Öğrenciliği onayla
                   </button>{' '}
                   <button
                     className="nav-link"
                     type="button"
-                    disabled={busy}
-                    onClick={() => submitStudentStatusReview(application.id, 'rejected')}
+                    disabled={busy || !certificate}
+                    onClick={() => certificate && submitStudentStatusReview(application.id, certificate.id, 'rejected')}
                   >
                     Öğrenciliği reddet
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

@@ -151,8 +151,8 @@ export async function listManagedEvents(
   return result.rows.map(mapEvent);
 }
 
-export async function findManagedEventBySlug(slug: string): Promise<GameJamEvent | null> {
-  const result = await getDatabasePool().query<EventRow>(
+export async function findManagedEventBySlug(slug: string, client?: PoolClient): Promise<GameJamEvent | null> {
+  const result = await (client ?? getDatabasePool()).query<EventRow>(
     `${EVENT_SELECT} WHERE event.slug = $1 LIMIT 1`,
     [slug],
   );

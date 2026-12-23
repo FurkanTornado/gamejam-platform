@@ -242,15 +242,165 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
     cookie: other.cookie,
   }), 200).applications, []);
   expect(await request('/api/organizer/events/' + slugs[1] + '/applications/' + appB.id + '/student-status', {
-    method: 'PATCH', cookie: other.cookie, body: { decision: 'verified' },
+    method: 'PATCH', cookie: other.cookie, body: { decision: 'verified', documentId: certificate.id },
   }), 404);
   assert.equal(expect(await request(reviewPath, {
-    method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified' },
+    method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified', documentId: certificate.id },
   }), 200).application.studentStatusVerification, 'verified');
 
   for (const [account, method, doc] of [[b, 'DELETE', transcript], [organizer, 'DELETE', certificate]]) {
     expect(await request(docPath(slugs[0], doc.id), { method, cookie: account.cookie }), 200);
   }
+
+  const verify = (account, token) => request(appPath + '/verify-email', {
+    method: 'POST', cookie: account.cookie, body: { token },
+  });
+  const review = (documentId, decision = 'verified') => request(reviewPath, {
+    method: 'PATCH', cookie: organizer.cookie, body: { decision, documentId, note: decision === 'rejected' ? 'Synthetic reason' : '' },
+  });
+  const editB = body => request(appPath, { method: 'PATCH', cookie: b.cookie, body });
+  const statusB = async () => (await pool.query(
+    'SELECT student_status_verification AS status FROM event_applications WHERE id = $1', [appB.id],
+  )).rows[0].status;
+
+  await t.test('student decisions expire on identity and certificate changes only', async () => {
+    let doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+    expect(await review(doc.id), 200);
+    expect(await editB({ ...input('b'), phone: '+905551112234', motivation: 'Synthetic motivation' }), 200);
+    assert.equal(await statusB(), 'verified');
+    expect(await upload(b, 'transcript', pdf()), 201);
+    assert.equal(await statusB(), 'verified');
+    for (const change of [
+      { fullName: 'Synthetic Changed' }, { studentNumber: 'SYN_CHANGED' + run },
+      { faculty: 'Güzel Sanatlar Fakültesi', department: 'Resim' }, { classYear: 2 },
+    ]) {
+      expect(await editB({ ...input('b'), ...change }), 200);
+      assert.equal(await statusB(), 'pending_review');
+      expect(await review(doc.id, 'rejected'), 200);
+    }
+    doc = expect(await upload(b, 'student_certificate', pdf('SYNTHETIC-SCAN-REJECT')), 201).document;
+    assert.equal(doc.scanStatus, 'rejected');
+    assert.equal(await statusB(), 'unverified');
+    doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+    assert.equal(await statusB(), 'pending_review');
+    expect(await review(doc.id), 200);
+    expect(await request(docPath(slugs[0], doc.id), { method: 'DELETE', cookie: b.cookie }), 200);
+    assert.equal(await statusB(), 'unverified');
+  });
+
+  await t.test('a review of a replaced certificate cannot survive the replacement', async () => {
+    const doc = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+    const results = await Promise.all([review(doc.id), upload(b, 'student_certificate', pdf())]);
+    assert.ok([200, 409].includes(results[0].status));
+    expect(results[1], 201);
+    assert.equal(await statusB(), 'pending_review');
+    expect(await review(doc.id), 409);
+  });
+
+  await t.test('inbox is scoped to the own application even when email is shared across events', async () => {
+    const otherAppPath = '/api/events/' + slugs[1] + '/applications/me';
+    expect(await request(otherAppPath, { method: 'POST', cookie: b.cookie,
+      body: { ...input('b'), universityEmail: input('a').universityEmail } }), 201);
+    expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
+    const own = expect(await request('/api/events/' + slugs[1] + '/synthetic-inbox', { cookie: b.cookie }), 200);
+    assert.deepEqual(own.messages, []);
+    const first = expect(await request('/api/events/' + slugs[0] + '/synthetic-inbox', { cookie: a.cookie }), 200);
+    assert.ok(first.messages.length > 0);
+  });
+
+  await t.test('real delivery failure retries independently and stops at the attempt limit', async () => {
+    const rows = (await pool.query(
+      `INSERT INTO email_outbox (deduplication_key, event_id, application_id, recipient_email, mailbox_channel, message_type, subject, body_text, max_attempts)
+       VALUES ($1,$3,$4,'synthetic@baun.edu.tr','baun_student_mail','application_updated','Synthetic','Synthetic',2),
+              ($2,$3,$4,'synthetic@baun.edu.tr','baun_student_mail','application_updated','Synthetic','Synthetic',2)
+       RETURNING id::text`, ['synthetic-bad-' + run, 'synthetic-good-' + run, eventIds[0], appB.id],
+    )).rows;
+    const bad = rows[0].id, good = rows[1].id;
+    await pool.query(`CREATE FUNCTION synthetic_reject_delivery() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.outbox_id = TG_ARGV[0]::bigint THEN RAISE EXCEPTION 'synthetic internal detail'; END IF; RETURN NEW; END $$`);
+    try {
+      await pool.query(`CREATE TRIGGER synthetic_reject_delivery BEFORE INSERT ON synthetic_local_mailbox_messages
+        FOR EACH ROW EXECUTE FUNCTION synthetic_reject_delivery('${bad}')`);
+      const dispatch = () => request(dispatchPath, { method: 'POST', cookie: organizer.cookie });
+      const state = async id => (await pool.query(
+        'SELECT status, attempt_count, last_error, next_attempt_at > now() AS waiting FROM email_outbox WHERE id=$1', [id],
+      )).rows[0];
+      expect(await dispatch(), 200);
+      let failed = await state(bad);
+      assert.equal(failed.status, 'retry_scheduled');
+      assert.equal(failed.attempt_count, 1);
+      assert.equal(failed.waiting, true);
+      assert.ok(!failed.last_error.includes('synthetic internal detail'));
+      assert.equal((await state(good)).status, 'sent');
+      await pool.query('UPDATE email_outbox SET next_attempt_at=now() WHERE id=$1', [bad]);
+      expect(await dispatch(), 200);
+      assert.equal((await state(bad)).status, 'failed');
+      assert.equal((await state(bad)).attempt_count, 2);
+      await pool.query('DROP TRIGGER synthetic_reject_delivery ON synthetic_local_mailbox_messages');
+      await pool.query("UPDATE email_outbox SET status='retry_scheduled', next_attempt_at=now(), max_attempts=3 WHERE id=$1", [bad]);
+      expect(await dispatch(), 200);
+      expect(await dispatch(), 200);
+      assert.equal((await state(bad)).status, 'sent');
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM synthetic_local_mailbox_messages WHERE outbox_id=$1', [bad])).rows[0].n, 1);
+    } finally {
+      await pool.query('DROP TRIGGER IF EXISTS synthetic_reject_delivery ON synthetic_local_mailbox_messages');
+      await pool.query('DROP FUNCTION synthetic_reject_delivery()');
+    }
+  });
+
+  await t.test('numeric fields reject null, blanks and non numeric types, while zero is valid', async () => {
+    for (const field of ['gpa', 'classYear']) {
+      for (const value of [null, '', '  ', false, [], {}, 'abc']) {
+        expect(await editB({ ...input('b'), [field]: value }), 400);
+      }
+      expect(await editB({ ...input('b'), [field]: 0 }), 200);
+    }
+  });
+
+  await t.test('concurrent resend and consumption keep at most one valid token', async () => {
+    const resend = () => request(appPath + '/verify-email/resend', { method: 'POST', cookie: b.cookie });
+    const results = await Promise.all([resend(), resend(), resend()]);
+    assert.ok(results.every(r => r.status === 200));
+    const active = async () => (await pool.query(
+      'SELECT count(*)::int AS n FROM application_email_verifications WHERE application_id=$1 AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at > now()', [appB.id],
+    )).rows[0].n;
+    assert.equal(await active(), 1);
+    const token = (await pool.query(
+      "SELECT o.body_text FROM email_outbox o WHERE o.application_id=$1 AND o.message_type='email_verification' ORDER BY o.id DESC LIMIT 1", [appB.id],
+    )).rows[0].body_text.match(/Doğrulama kodu: ([a-f0-9]{48})/)[1];
+    const concurrent = await Promise.all([verify(b, token), verify(b, token)]);
+    assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 400]);
+    assert.equal(await active(), 0);
+  });
+
+  await t.test('applicants cannot upload or delete after close or during review; organizer can delete', async () => {
+    const doc = expect(await upload(b, 'transcript', pdf()), 201).document;
+    await pool.query('UPDATE events SET registration_close_date=current_date - 1 WHERE id=$1', [eventIds[0]]);
+    try {
+      expect(await upload(b, 'transcript', pdf()), 400);
+      assert.ok([400, 403].includes((await request(docPath(slugs[0], doc.id), { method: 'DELETE', cookie: b.cookie })).status));
+    } finally {
+      await pool.query('UPDATE events SET registration_close_date=NULL WHERE id=$1', [eventIds[0]]);
+    }
+    await pool.query("UPDATE event_applications SET application_status='under_review' WHERE id=$1", [appB.id]);
+    try {
+      expect(await upload(b, 'transcript', pdf()), 403);
+      expect(await request(docPath(slugs[0], doc.id), { method: 'DELETE', cookie: b.cookie }), 403);
+      expect(await request(docPath(slugs[0], doc.id), { method: 'DELETE', cookie: organizer.cookie }), 200);
+    } finally {
+      await pool.query("UPDATE event_applications SET application_status='submitted' WHERE id=$1", [appB.id]);
+    }
+  });
+
+  await t.test('out of range document and application ids return client errors', async () => {
+    const huge = '9'.repeat(30);
+    for (const method of ['GET', 'DELETE']) {
+      assert.ok([400, 404].includes((await request(docPath(slugs[0], huge), { method, cookie: b.cookie })).status));
+    }
+    assert.ok([400, 404].includes((await request(listPath + '/' + huge + '/student-status', {
+      method: 'PATCH', cookie: organizer.cookie, body: { decision: 'verified', documentId: huge },
+    })).status));
+  });
 
   for (const [marker, verdict] of [['SYNTHETIC-SCAN-REJECT', 'rejected'], ['SYNTHETIC-SCAN-ERROR', 'error']]) {
     const doc = expect(await upload(a, 'transcript', pdf(marker)), 201).document;
@@ -345,6 +495,31 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   await t.test('replacement and deletion during a scan cannot publish the old document', async () => {
     const service = loadDocumentService();
     try {
+      const previous = expect(await upload(b, 'student_certificate', pdf()), 201).document;
+      expect(await review(previous.id), 200);
+      let scanStarted, scanFinished;
+      const started = new Promise(resolve => { scanStarted = resolve; });
+      const gate = new Promise(resolve => { scanFinished = resolve; });
+      const scanning = service.uploadOwnApplicationDocument({ userId: b.id }, slugs[0], {
+        documentKind: 'student_certificate', originalFilename: 'synthetic.pdf',
+        declaredMimeType: 'application/pdf', buffer: pdf(),
+      }, {
+        name: 'controlled_synthetic', isProductionCapable: false,
+        async scan() {
+          scanStarted();
+          await gate;
+          return { verdict: 'clean', adapterName: this.name, detail: 'Synthetic clean', scannedAt: new Date().toISOString() };
+        },
+      });
+      await Promise.race([started, scanning.then(() => { throw new Error('scan did not start'); })]);
+      try {
+        assert.equal(await statusB(), 'unverified');
+        expect(await review(previous.id), 409);
+      } finally {
+        scanFinished();
+      }
+      await scanning;
+      assert.equal(await statusB(), 'pending_review');
       for (const action of ['replace', 'delete']) {
         let started;
         let finish;
@@ -410,9 +585,6 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
     [eventIds[0]],
   );
   const tokenFor = id => tokenRows.rows.find(r => r.application_id === id).body_text.match(/Doğrulama kodu: ([a-f0-9]{48})/)[1];
-  const verify = (account, token) => request(appPath + '/verify-email', {
-    method: 'POST', cookie: account.cookie, body: { token },
-  });
   expect(await verify(a, tokenFor(appB.id)), 403);
   expect(await verify(a, tokenFor(appA.id)), 200);
   expect(await verify(a, tokenFor(appA.id)), 400);
@@ -423,7 +595,7 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   expect(await verify(b, tokenFor(appB.id)), 400);
 
   const outbox = (await pool.query('SELECT id::text FROM email_outbox WHERE event_id = $1 ORDER BY id LIMIT 1', [eventIds[0]])).rows[0].id;
-  await pool.query("UPDATE email_outbox SET status = 'retry_scheduled', attempt_count = 1, next_attempt_at = now() WHERE id = $1", [outbox]);
+  await pool.query("UPDATE email_outbox SET status = 'retry_scheduled', sent_at = NULL, attempt_count = 1, next_attempt_at = now() WHERE id = $1", [outbox]);
   expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);
   await pool.query("UPDATE email_outbox SET status = 'retry_scheduled', sent_at = NULL, next_attempt_at = now() WHERE id = $1", [outbox]);
   expect(await request(dispatchPath, { method: 'POST', cookie: organizer.cookie }), 200);

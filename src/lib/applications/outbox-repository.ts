@@ -211,26 +211,27 @@ export async function markOutboxDeliveryRetryOrFailed(
   return nextStatus;
 }
 
-export async function listSyntheticMailboxMessagesByRecipient(
-  recipientEmail: string,
+export async function listSyntheticMailboxMessagesForApplication(
+  applicationId: string,
   limit = 20,
   db?: Queryable,
 ): Promise<SyntheticLocalMailboxMessage[]> {
   const result = await resolveDb(db).query<SyntheticLocalMailboxMessage>(
     `SELECT
-       id::text AS id,
-       outbox_id::text AS "outboxId",
-       recipient_email AS "recipientEmail",
-       mailbox_channel AS "mailboxChannel",
-       mailbox_portal_label AS "mailboxPortalLabel",
-       subject,
-       body_text AS "bodyText",
-       delivered_at::text AS "deliveredAt"
-     FROM synthetic_local_mailbox_messages
-     WHERE recipient_email = $1
-     ORDER BY id DESC
+       m.id::text AS id,
+       m.outbox_id::text AS "outboxId",
+       m.recipient_email AS "recipientEmail",
+       m.mailbox_channel AS "mailboxChannel",
+       m.mailbox_portal_label AS "mailboxPortalLabel",
+       m.subject,
+       m.body_text AS "bodyText",
+       m.delivered_at::text AS "deliveredAt"
+     FROM synthetic_local_mailbox_messages AS m
+     JOIN email_outbox AS o ON o.id = m.outbox_id
+     WHERE o.application_id = $1::bigint
+     ORDER BY m.id DESC
      LIMIT $2`,
-    [recipientEmail.trim().toLowerCase(), limit],
+    [applicationId, limit],
   );
 
   return result.rows;

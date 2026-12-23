@@ -5,7 +5,7 @@ import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import {
   claimDueOutboxRowsForProcessing,
-  listSyntheticMailboxMessagesByRecipient,
+  listSyntheticMailboxMessagesForApplication,
   listSyntheticMailboxMessagesForEvent,
   markOutboxDeliveredToSyntheticMailbox,
   markOutboxDeliveryRetryOrFailed,
@@ -35,8 +35,6 @@ export function assertSyntheticMailboxAllowedInCurrentRuntime(): void {
 export async function dispatchLocalSyntheticOutboxBatch(options: {
   eventId?: string;
   limit?: number;
-  simulateFailureOnceForOutboxId?: string;
-  retryDelaySeconds?: number;
 } = {}): Promise<OutboxDispatchResult> {
   assertSyntheticMailboxAllowedInCurrentRuntime();
 
@@ -53,26 +51,20 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
     const claimed = await claimDueOutboxRowsForProcessing(client, limit, options.eventId);
 
     for (const row of claimed) {
-      if (
-        options.simulateFailureOnceForOutboxId &&
-        options.simulateFailureOnceForOutboxId === row.id
-      ) {
+      await client.query('SAVEPOINT outbox_delivery');
+      try {
+        await markOutboxDeliveredToSyntheticMailbox(client, row);
+        await client.query('RELEASE SAVEPOINT outbox_delivery');
+        sent += 1;
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT outbox_delivery');
+        await client.query('RELEASE SAVEPOINT outbox_delivery');
         const outcome = await markOutboxDeliveryRetryOrFailed(
-          client,
-          row,
-          'Sentetik geçici teslim hatası (yerel retry doğrulaması).',
-          options.retryDelaySeconds ?? 0,
+          client, row, 'Yerel teslim başarısız oldu.', 30,
         );
-        if (outcome === 'retry_scheduled') {
-          retryScheduled += 1;
-        } else {
-          failed += 1;
-        }
-        continue;
+        if (outcome === 'retry_scheduled') retryScheduled += 1;
+        else failed += 1;
       }
-
-      await markOutboxDeliveredToSyntheticMailbox(client, row);
-      sent += 1;
     }
 
     await client.query('COMMIT');
@@ -121,8 +113,8 @@ export async function listEventSyntheticMailboxMessagesForOrganizer(
 }
 
 export async function listOwnSyntheticMailboxMessages(
-  recipientEmail: string,
+  applicationId: string,
 ): Promise<SyntheticLocalMailboxMessage[]> {
   assertSyntheticMailboxAllowedInCurrentRuntime();
-  return listSyntheticMailboxMessagesByRecipient(recipientEmail);
+  return listSyntheticMailboxMessagesForApplication(applicationId);
 }

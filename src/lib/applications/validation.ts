@@ -255,12 +255,15 @@ export function validateApplicationInput(
     throw new AppError('VALIDATION_ERROR', 'Seçilen bölüm ilgili fakülte listesinde bulunmuyor.');
   }
 
-  const classYear = Number(body.classYear);
+  const numericValue = (value: unknown): number =>
+    typeof value === 'number' ? value :
+    typeof value === 'string' && value.trim() !== '' ? Number(value.trim().replace(',', '.')) : NaN;
+  const classYear = numericValue(body.classYear);
   if (!Number.isInteger(classYear) || classYear < 0 || classYear > 6) {
     throw new AppError('VALIDATION_ERROR', 'Sınıf bilgisi 0 (Hazırlık) ile 6 arasında tam sayı olmalıdır.');
   }
 
-  const rawGpa = typeof body.gpa === 'string' ? Number(body.gpa.replace(',', '.')) : Number(body.gpa);
+  const rawGpa = numericValue(body.gpa);
   if (!Number.isFinite(rawGpa) || rawGpa < 0 || rawGpa > 4) {
     throw new AppError('VALIDATION_ERROR', 'GNO değeri 0.00 ile 4.00 arasında olmalıdır.');
   }
@@ -412,4 +415,9 @@ export function generateVerificationToken(): { rawToken: string; tokenHash: stri
     rawToken,
     tokenHash: hashVerificationToken(rawToken),
   };
+}
+
+/** PostgreSQL bigint identifiers are positive decimal integers. */
+export function isDatabaseId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) && (value.length < 19 || value <= '9223372036854775807');
 }

@@ -14,7 +14,7 @@ import {
   sumCumulativeUserEventUploadBytes,
   toPublicDocumentMetadata,
   updateDocumentScanOutcome,
-  updateStudentStatusVerification,
+  resetStudentStatusFromActiveCertificate,
 } from '@/lib/applications/application-repository';
 import {
   resolveDocumentScannerAdapter,
@@ -35,6 +35,7 @@ import {
 } from '@/lib/applications/types';
 import {
   assertWithinRegistrationWindow,
+  isDatabaseId,
   isDocumentKind,
   validatePdfUpload,
 } from '@/lib/applications/validation';
@@ -87,6 +88,9 @@ export async function uploadOwnApplicationDocument(
     if (application.applicationStatus !== 'draft' && application.applicationStatus !== 'submitted') {
       throw new AppError('FORBIDDEN', 'Bu aşamadaki başvuruya yeni belge yüklenemez.');
     }
+    const currentEvent = await findManagedEventBySlug(event.slug, client);
+    if (!currentEvent || !currentEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
+    assertWithinRegistrationWindow(currentEvent);
     applicationId = application.id;
 
     const otherActiveBytes = await sumActiveDocumentBytesForApplicationExcludingKind(applicationId, documentKind, client);
@@ -125,6 +129,9 @@ export async function uploadOwnApplicationDocument(
       sha256: validated.sha256,
     });
     createdDocId = inserted.id;
+    if (documentKind === 'student_certificate') {
+      await resetStudentStatusFromActiveCertificate(client, applicationId);
+    }
 
     await insertAuditLog(
       {
@@ -225,12 +232,7 @@ export async function uploadOwnApplicationDocument(
     });
 
     if (documentKind === 'student_certificate' && effectiveVerdict === 'clean') {
-      await updateStudentStatusVerification(updateClient, {
-        applicationId,
-        status: 'pending_review',
-        reviewedBy: null,
-        note: '',
-      });
+      await resetStudentStatusFromActiveCertificate(updateClient, applicationId);
     }
 
     await insertAuditLog(
@@ -277,7 +279,7 @@ export async function downloadAuthorizedApplicationDocument(
   contentType: 'application/pdf';
   sha256: string;
 }> {
-  if (!/^\d+$/.test(documentId)) {
+  if (!isDatabaseId(documentId)) {
     throw new AppError('VALIDATION_ERROR', 'Geçerli bir belge kimliği gereklidir.');
   }
 
@@ -374,7 +376,7 @@ export async function deleteAuthorizedApplicationDocument(
   eventSlug: string,
   documentId: string,
 ): Promise<{ id: string; deleted: true }> {
-  if (!/^\d+$/.test(documentId)) {
+  if (!isDatabaseId(documentId)) {
     throw new AppError('VALIDATION_ERROR', 'Geçerli bir belge kimliği gereklidir.');
   }
 
@@ -414,9 +416,24 @@ export async function deleteAuthorizedApplicationDocument(
   try {
     await client.query('BEGIN');
     await lockApplicationForDocuments(client, doc.applicationId);
-    const deleted = await softDeleteDocumentById(client, doc.id, principal.userId);
+    const current = await findDocumentByIdInEvent(event.id, doc.id, client);
+    if (!current || !current.isActive || current.deletedAt !== null) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
+    // Organizers and administrators retain their existing authority outside the edit window.
+    if (decision.reason === 'resource_owner_match') {
+      const currentEvent = await findManagedEventBySlug(event.slug, client);
+      if (!currentEvent || !currentEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
+      assertWithinRegistrationWindow(currentEvent);
+      const app = await lockApplicationByEventAndUser(client, event.id, principal.userId);
+      if (!app || app.id !== current.applicationId || !['draft', 'submitted'].includes(app.applicationStatus)) {
+        throw new AppError('FORBIDDEN', 'Bu aşamadaki başvurunun belgesi silinemez.');
+      }
+    }
+    const deleted = await softDeleteDocumentById(client, current.id, principal.userId);
     if (!deleted) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
     doc.storageRelativePath = deleted.storageRelativePath;
+    if (current.documentKind === 'student_certificate') {
+      await resetStudentStatusFromActiveCertificate(client, current.applicationId);
+    }
     await insertAuditLog(
       {
         actorUserId: principal.userId,

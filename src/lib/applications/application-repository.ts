@@ -256,6 +256,16 @@ export async function lockApplicationByEventAndUser(
   return locked.rowCount ? findApplicationByEventAndUser(eventId, userId, client) : null;
 }
 
+export async function lockApplicationByIdInEvent(
+  client: PoolClient, eventId: string, applicationId: string,
+): Promise<EventApplicationRecord | null> {
+  const locked = await client.query(
+    'SELECT id FROM event_applications WHERE event_id = $1::bigint AND id = $2::bigint FOR UPDATE',
+    [eventId, applicationId],
+  );
+  return locked.rowCount ? findApplicationByIdInEvent(eventId, applicationId, client) : null;
+}
+
 export async function findApplicationByIdInEvent(
   eventId: string,
   applicationId: string,
@@ -559,6 +569,13 @@ export async function lockEmailVerificationTokenByHash(
   tokenHash: string,
   eventId: string,
 ): Promise<EmailVerificationTokenLockRow | null> {
+  // Discover the parent without locking the token, then lock the application first.
+  const parent = await client.query<{ applicationId: string }>(
+    'SELECT application_id::text AS "applicationId" FROM application_email_verifications WHERE token_hash = $1 AND event_id = $2::bigint',
+    [tokenHash, eventId],
+  );
+  if (!parent.rows[0]) return null;
+  await lockApplicationForDocuments(client, parent.rows[0].applicationId);
   const result = await client.query<EmailVerificationTokenLockRow>(
     `SELECT
        v.id::text AS id,
@@ -575,7 +592,7 @@ export async function lockEmailVerificationTokenByHash(
      JOIN event_applications AS a ON a.id = v.application_id AND a.event_id = v.event_id
      WHERE v.token_hash = $1
        AND v.event_id = $2::bigint
-     FOR UPDATE OF v, a`,
+     FOR UPDATE OF v`,
     [tokenHash, eventId],
   );
 
@@ -626,6 +643,20 @@ export async function updateStudentStatusVerification(
      WHERE id = $1::bigint`,
     [params.applicationId, params.status, isReviewed, params.reviewedBy, params.note],
   );
+}
+
+// Call only while holding the application row lock.
+export async function resetStudentStatusFromActiveCertificate(client: PoolClient, applicationId: string): Promise<void> {
+  const result = await client.query<{ clean: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM application_documents
+       WHERE application_id = $1::bigint AND document_kind = 'student_certificate'
+         AND is_active AND deleted_at IS NULL AND scan_status = 'clean' AND storage_zone = 'private_clean'
+     ) AS clean`, [applicationId],
+  );
+  await updateStudentStatusVerification(client, {
+    applicationId, status: result.rows[0].clean ? 'pending_review' : 'unverified', reviewedBy: null, note: '',
+  });
 }
 
 const DOCUMENT_SELECT_COLUMNS = `

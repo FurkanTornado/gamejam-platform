@@ -15,6 +15,9 @@ import {
   listActiveDocumentsForApplication,
   listActiveDocumentsForEvent,
   listApplicationsByEventId,
+  lockApplicationByEventAndUser,
+  lockApplicationByIdInEvent,
+  resetStudentStatusFromActiveCertificate,
   lockEmailVerificationTokenByHash,
   markEmailVerificationConsumed,
   toPublicDocumentMetadata,
@@ -39,6 +42,7 @@ import {
   assertWithinRegistrationWindow,
   generateVerificationToken,
   hashVerificationToken,
+  isDatabaseId,
   isWithinRegistrationWindow,
   validateApplicationInput,
   validateEventApplicationConfigInput,
@@ -195,7 +199,7 @@ export async function submitOwnApplicationForEvent(
   try {
     await client.query('BEGIN');
 
-    const existing = await findApplicationByEventAndUser(event.id, principal.userId, client);
+    const existing = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (existing) {
       throw new AppError('CONFLICT', 'Bu etkinlik için zaten bir başvurunuz bulunuyor.');
     }
@@ -325,7 +329,7 @@ export async function updateOwnApplicationForEvent(
   try {
     await client.query('BEGIN');
 
-    const existing = await findApplicationByEventAndUser(event.id, principal.userId, client);
+    const existing = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (!existing) {
       throw new AppError('NOT_FOUND', 'Güncellenecek başvuru bulunamadı.');
     }
@@ -333,14 +337,24 @@ export async function updateOwnApplicationForEvent(
       throw new AppError('FORBIDDEN', 'Bu aşamadaki başvuru artık düzenlenemez.');
     }
 
+    const currentEvent = await findManagedEventBySlug(event.slug, client);
+    if (!currentEvent || !currentEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
+    assertWithinRegistrationWindow(currentEvent);
+    const identityChanged = existing.fullName !== input.fullName || existing.studentNumber !== input.studentNumber ||
+      existing.faculty !== input.faculty || existing.department !== input.department || existing.classYear !== input.classYear;
     const emailChanged = existing.universityEmail !== input.universityEmail;
-    const updated = await updateEventApplicationFields(client, {
+    let updated = await updateEventApplicationFields(client, {
       applicationId: existing.id,
       eventSlug: event.slug,
       input,
       mailboxChannel,
       resetEmailVerification: emailChanged,
     });
+
+    if (identityChanged) {
+      await resetStudentStatusFromActiveCertificate(client, updated.id);
+      updated = (await findApplicationByIdInEvent(event.id, updated.id, client))!;
+    }
 
     if (emailChanged) {
       await invalidatePendingEmailVerifications(client, updated.id);
@@ -451,7 +465,7 @@ export async function resendOwnApplicationEmailVerification(
   try {
     await client.query('BEGIN');
 
-    const application = await findApplicationByEventAndUser(event.id, principal.userId, client);
+    const application = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (!application) {
       throw new AppError('NOT_FOUND', 'Başvuru bulunamadı.');
     }
@@ -662,7 +676,7 @@ export async function reviewApplicationStudentStatus(
   applicationId: string,
   rawPayload: unknown,
 ): Promise<EventApplicationRecord> {
-  if (!/^\d+$/.test(applicationId)) {
+  if (!isDatabaseId(applicationId)) {
     throw new AppError('VALIDATION_ERROR', 'Geçerli bir başvuru kimliği gereklidir.');
   }
 
@@ -672,6 +686,10 @@ export async function reviewApplicationStudentStatus(
     throw new AppError('VALIDATION_ERROR', 'İnceleme kararı geçerli bir nesne olmalıdır.');
   }
   const body = rawPayload as Record<string, unknown>;
+  if (!isDatabaseId(body.documentId)) {
+    throw new AppError('VALIDATION_ERROR', 'İncelenen öğrenci belgesinin kimliği gereklidir.');
+  }
+  const documentId = body.documentId;
   const decision = body.decision;
   if (decision !== 'verified' && decision !== 'rejected') {
     throw new AppError('VALIDATION_ERROR', 'Karar yalnızca verified veya rejected olabilir.');
@@ -690,22 +708,18 @@ export async function reviewApplicationStudentStatus(
   try {
     await client.query('BEGIN');
 
-    const application = await findApplicationByIdInEvent(event.id, applicationId, client);
+    const application = await lockApplicationByIdInEvent(client, event.id, applicationId);
     if (!application) {
       throw new AppError('NOT_FOUND', 'Başvuru bu etkinlikte bulunamadı.');
     }
 
     const docs = await listActiveDocumentsForApplication(application.id, client);
     const cleanCert = docs.find(
-      (doc) => doc.documentKind === 'student_certificate' && doc.scanStatus === 'clean',
+      (doc) => doc.documentKind === 'student_certificate' && doc.scanStatus === 'clean' && doc.storageZone === 'private_clean',
     );
-    if (decision === 'verified' && !cleanCert) {
-      throw new AppError(
-        'VALIDATION_ERROR',
-        'Aktif öğrencilik onayı için temiz tarama sonucuna sahip e-Devlet öğrenci belgesi PDF yüklenmiş olmalıdır.',
-      );
+    if (!cleanCert || cleanCert.id !== documentId) {
+      throw new AppError('CONFLICT', 'Öğrenci belgesi değişti veya artık incelemeye açık değil. Listeyi yenileyin.');
     }
-
     await updateStudentStatusVerification(client, {
       applicationId: application.id,
       status: decision,

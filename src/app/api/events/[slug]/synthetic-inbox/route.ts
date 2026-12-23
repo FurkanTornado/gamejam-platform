@@ -28,7 +28,7 @@ export async function GET(request: Request, { params }: RouteParams) {
     if (!detail) {
       return NextResponse.json({ messages: [] }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    const messages = await listOwnSyntheticMailboxMessages(detail.application.universityEmail);
+    const messages = await listOwnSyntheticMailboxMessages(detail.application.id);
     return NextResponse.json({ messages }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return toJsonErrorResponse(error);
