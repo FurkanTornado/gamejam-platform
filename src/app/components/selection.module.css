@@ -1,0 +1,5 @@
+.panel { border: 1px solid #a6aab5; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+.panel label { display: block; margin: .65rem 0; }
+.panel input, .panel textarea, .panel select { display: block; width: min(100%, 38rem); padding: .5rem; border: 1px solid #8b91a0; border-radius: 5px; background: white; color: #17202c; }
+.panel button { margin: .35rem .5rem .35rem 0; padding: .5rem .8rem; cursor: pointer; }
+.panel :focus-visible { outline: 2px solid #3157e8; outline-offset: 2px; }

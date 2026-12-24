@@ -1,3 +1,4 @@
+import { lockEvent } from '@/lib/selection/selection-repository';
 import { getDatabasePool } from '@/lib/db/pool';
 import { insertAuditLog } from '@/lib/auth/auth-repository';
 import { evaluateAuthorizationDecision, type AuthenticatedPrincipal } from '@/lib/auth/roles';
@@ -81,6 +82,7 @@ export async function uploadOwnApplicationDocument(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
     const application = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (!application) {
       throw new AppError('NOT_FOUND', 'Belge yüklemeden önce etkinlik başvurusunu oluşturmalısınız.');
@@ -196,6 +198,7 @@ export async function uploadOwnApplicationDocument(
   let promotedPath: string | null = null;
   try {
     await updateClient.query('BEGIN');
+    await lockEvent(updateClient, event.id);
     await lockApplicationForDocuments(updateClient, applicationId);
     const current = await findDocumentByIdInEvent(event.id, createdDocId, updateClient);
     if (!current) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
@@ -415,6 +418,7 @@ export async function deleteAuthorizedApplicationDocument(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
     await lockApplicationForDocuments(client, doc.applicationId);
     const current = await findDocumentByIdInEvent(event.id, doc.id, client);
     if (!current || !current.isActive || current.deletedAt !== null) throw new AppError('NOT_FOUND', 'Belge bulunamadı.');
