@@ -1,60 +1,84 @@
-import type { FormEventHandler } from 'react';
-import type { SelectionRow, SelectionSettings } from '@/lib/selection/selection-types';
+'use client';
+import { useState, type FormEventHandler } from 'react';
+import type { SelectionRow, SelectionSettings, Criterion } from '@/lib/selection/selection-types';
 import type { ApplicationDocumentMetadata } from '@/lib/applications/types';
+import { istanbulLocalInput, formatIstanbulDeadline } from '@/lib/selection/selection-time';
+import { selectionLabel } from '@/lib/selection/selection-labels';
 import styles from './selection.module.css';
 
 type Submit = FormEventHandler<HTMLFormElement>;
-export function SelectionSettingsForm({settings,onSubmit,busy}: {settings:SelectionSettings;onSubmit:Submit;busy:boolean}) {
-  return <form className={styles.panel} onSubmit={onSubmit}>
+export function SelectionSettingsForm({settings,onSubmit,busy,criteriaLocked}: {
+  settings:SelectionSettings;onSubmit:Submit;busy:boolean;criteriaLocked:boolean;
+}) {
+  const [criteria,setCriteria] = useState<Criterion[]>(settings.criteria);
+  function change(key:string, patch:Partial<Criterion>) {
+    setCriteria(old=>old.map(c=>c.key===key?{...c,...patch}:c));
+  }
+  return <form className={'management-panel '+styles.panel} onSubmit={onSubmit}>
     <h2>Değerlendirme ayarları</h2>
-    <p>Ölçütleri JSON listesi olarak düzenleyin. Her öğede key, label ve weight bulunmalıdır.</p>
-    <label>Ölçütler<textarea name="criteria" rows={6} defaultValue={JSON.stringify(settings.criteria,null,2)} required /></label>
+    <input type="hidden" name="criteria" value={JSON.stringify(criteria)} />
+    {criteriaLocked && <p>Değerlendirme başladığı için ölçüt eklenemez veya silinemez.</p>}
+    {criteria.map((c,i)=><div className={styles.criterion} key={c.key}>
+      <label>Ölçüt adı {i+1}<input value={c.label} maxLength={100} required onChange={e=>change(c.key,{label:e.target.value})}/></label>
+      <label>Ağırlık<input type="number" min="0" max="100" step="any" value={c.weight} required
+        onChange={e=>change(c.key,{weight:Number(e.target.value)})}/></label>
+      <button type="button" disabled={criteriaLocked || criteria.length===1} onClick={()=>setCriteria(old=>old.filter(x=>x.key!==c.key))}>Sil</button>
+    </div>)}
+    <button type="button" disabled={criteriaLocked || criteria.length>=20}
+      onClick={()=>setCriteria(old=>[...old,{key:'c'+crypto.randomUUID().replaceAll('-','').slice(0,30),label:'',weight:1}])}>Ölçüt ekle</button>
     <label>2. ve 3. sınıf ek puanı<input name="classPriority" type="number" min="0" max="100" step="any" defaultValue={settings.classPriority} required /></label>
     <label>Önceki ret ek puanı<input name="rejectionPriority" type="number" min="0" max="100" step="any" defaultValue={settings.rejectionPriority} required /></label>
-    <label>Son yanıt tarihi (saat dilimli ISO)<input name="deadline" placeholder="2030-01-01T12:00:00+03:00" defaultValue={settings.responseDeadline ?? ''} /></label>
-    <button disabled={busy}>Ayarları kaydet</button>
+    <label>Son yanıt tarihi (Türkiye saati)<input name="deadline" type="datetime-local" defaultValue={istanbulLocalInput(settings.responseDeadline)} /></label>
+    <button className="hero-cta" disabled={busy}>Ayarları kaydet</button>
   </form>;
 }
-export function SelectionFiltersForm({onSubmit}: {onSubmit:Submit}) {
-  return <form className={styles.panel} onSubmit={onSubmit}>
+export function CategorySelect({categories,optional=false}: {categories:string[];optional?:boolean}) {
+  return <label>Kategori<select name="category" required={!optional} defaultValue="">
+    <option value="">{optional?'Tümü':'Kategori seçin'}</option>
+    {categories.map(c=><option key={c} value={c}>{c}</option>)}
+  </select></label>;
+}
+export function SelectionFiltersForm({onSubmit,categories}: {onSubmit:Submit;categories:string[]}) {
+  return <form className={'management-panel '+styles.panel} onSubmit={onSubmit}>
     <h2>Liste süzgeçleri</h2>
-    <label>Durum<select name="status"><option value="">Tümü</option>{['submitted','under_review','accepted','waitlisted','rejected','withdrawn'].map(v=><option key={v}>{v}</option>)}</select></label>
-    <label>Kategori<input name="category" /></label>
+    <label>Durum<select name="status"><option value="">Tümü</option>{['submitted','under_review','accepted','waitlisted','rejected','withdrawn'].map(v=><option key={v} value={v}>{selectionLabel(v)}</option>)}</select></label>
+    <CategorySelect categories={categories} optional />
     <label>Sınıf<select name="classYear"><option value="">Tümü</option>{[0,1,2,3,4,5,6].map(v=><option key={v}>{v}</option>)}</select></label>
     <label>Bölüm<input name="department" /></label>
-    <label>Öğrencilik<select name="verification"><option value="">Tümü</option>{['unverified','pending_review','verified','rejected'].map(v=><option key={v}>{v}</option>)}</select></label>
+    <label>Öğrencilik<select name="verification"><option value="">Tümü</option>{['unverified','pending_review','verified','rejected'].map(v=><option key={v} value={v}>{selectionLabel(v)}</option>)}</select></label>
     <label>Önceki ret<select name="previousRejection"><option value="">Tümü</option><option value="true">Var</option><option value="false">Yok</option></select></label>
     <label>Sıralama<select name="sort"><option value="score">Puan</option><option value="name">Ad</option><option value="department">Bölüm</option></select></label>
-    <button>Süz</button>
+    <button className="hero-cta">Süz</button>
   </form>;
 }
 export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision,onDocuments,onGithub,busy}: {
   slug:string;row:SelectionRow;settings:SelectionSettings;documents?:ApplicationDocumentMetadata[];onEvaluate:Submit;onDecision:Submit;
   onDocuments:()=>void;onGithub:()=>void;busy:boolean;
 }) {
-  return <article className={styles.panel}>
+  return <article className={'management-panel '+styles.panel}>
     <h3>{row.fullName} · #{row.id}</h3>
-    <p>{row.category} · {row.classYear}. sınıf · {row.department} · {row.applicationStatus}</p>
-    <p>E-posta {row.emailVerificationStatus} · Öğrencilik {row.studentStatusVerification}</p>
-    <p>Toplam {row.total.toFixed(2)} = ağırlıklı {row.weightedScore.toFixed(2)} + sınıf {row.classBonus} + ret {row.rejectionBonus} · {row.reviewerCount} değerlendirme</p>
+    <p>{row.category} · {row.classYear}. sınıf · {row.department} · {selectionLabel(row.applicationStatus)}</p>
+    <p>E-posta: {selectionLabel(row.emailVerificationStatus)} · Öğrencilik: {selectionLabel(row.studentStatusVerification)}</p>
+    {row.isOwn ? <p>Kendi başvurunuzun puanını göremez veya bu başvuruda karar veremezsiniz.</p> :
+      <p>Toplam {row.total?.toFixed(2)} = ağırlıklı {row.weightedScore?.toFixed(2)} + sınıf {row.classBonus} + ret {row.rejectionBonus} · {row.reviewerCount} değerlendirme</p>}
     <p>Önceki retler {row.previousRejections.map(r=>r.name+' '+r.year).join(', ') || 'Yok'}</p>
-    {row.portfolioUrl && <p><a href={row.portfolioUrl} target="_blank" rel="noreferrer">Portfolyo</a></p>}
-    {row.githubUrl && <p><a href={row.githubUrl} target="_blank" rel="noreferrer">GitHub bağlantısı</a></p>}
+    {row.portfolioUrl && <p><a className="nav-link" href={row.portfolioUrl} target="_blank" rel="noreferrer">Portfolyo</a></p>}
+    {row.githubUrl && <p><a className="nav-link" href={row.githubUrl} target="_blank" rel="noreferrer">GitHub bağlantısı</a></p>}
     <button type="button" onClick={onDocuments} disabled={busy}>Belgeleri göster</button>
     {documents && (documents.length ? <ul>{documents.map(d=><li key={d.id}>{d.accessible ?
-      <a href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{d.documentKind}</a> : d.documentKind+' · '+d.scanStatus}</li>)}</ul> : <p>Belge yok.</p>)}
-    <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>
-    {row.githubStatus && <p>GitHub sonucu {row.githubStatus} · Elle değerlendirme kullanılabilir.</p>}
-    {['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onEvaluate}>
+      <a className="nav-link" href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{selectionLabel(d.documentKind)}</a> : selectionLabel(d.documentKind)+' · '+selectionLabel(d.scanStatus)}</li>)}</ul> : <p>Belge yok.</p>)}
+    {!row.isOwn && <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
+    {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
       {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any" defaultValue={row.myScores[c.key] ?? ''} required /></label>)}
       <label>Özel not<textarea name="note" maxLength={2000} defaultValue={row.myNote} /></label>
-      <button disabled={busy}>Puanı kaydet</button>
+      <button className="hero-cta" disabled={busy}>Puanı kaydet</button>
     </form>}
-    {['under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
+    {!row.isOwn && ['under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
       <label>Karar<select name="decision"><option value="accepted">{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>{row.applicationStatus !== 'waitlisted' && <option value="waitlisted">Yedek</option>}<option value="rejected">Reddet</option></select></label>
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} /></label>
-      <button disabled={busy}>Kararı kaydet</button>
+      <button className="hero-cta" disabled={busy}>Kararı kaydet</button>
     </form>}
   </article>;
 }

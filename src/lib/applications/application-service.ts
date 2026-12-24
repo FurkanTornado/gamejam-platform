@@ -735,6 +735,9 @@ export async function reviewApplicationStudentStatus(
     if (!application) {
       throw new AppError('NOT_FOUND', 'Başvuru bu etkinlikte bulunamadı.');
     }
+    if (application.applicantUserId === principal.userId) {
+      throw new AppError('FORBIDDEN', 'Kendi başvurunuzun öğrencilik durumuna karar veremezsiniz.');
+    }
     if (!sameStudentReviewIdentity(application, identity)) {
       throw new AppError('CONFLICT', 'Başvuranın kimlik bilgileri değişti. Yenilenen listeyi inceleyin.');
     }

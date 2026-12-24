@@ -11,11 +11,13 @@ import { lockApplicationByIdInEvent, listActiveDocumentsForApplication, toPublic
 import { enqueueOutboxEmail } from '@/lib/applications/outbox-repository';
 import type { EventApplicationRecord, OutboxMessageType } from '@/lib/applications/types';
 import { canTransition, type SelectionFilters, type SelectionSettings } from './selection-types';
-import { lockEvent, expireInvitations, getSelectionSettings, saveSelectionSettings, listSelectionRows,
+import { lockEvent, expireInvitations, getSelectionSettings, saveSelectionSettings, hasSelectionEvaluations, listSelectionRows,
   writeEvaluation, writeDecision, categoryUsage, createInvitation, pendingInvitation, resolveInvitation, grantParticipant } from './selection-repository';
 import { disabledGithubAdapter, inspectGithub, type GithubReviewAdapter } from './github-adapter';
 import { listSelectionOutbox, resetSelectionOutbox } from './selection-outbox';
 import { saveGithubCheck } from './github-repository';
+import { formatIstanbulDeadline } from './selection-time';
+import { findApplicationByEventAndUser } from '@/lib/applications/application-repository';
 
 function invalid(message: string): never { throw new AppError('VALIDATION_ERROR', message); }
 function conflict(message: string): never { throw new AppError('CONFLICT', message); }
@@ -39,10 +41,11 @@ function validateSettings(raw: unknown): SelectionSettings {
   const criteria = b.criteria.map(item => {
     const c = object(item);
     const key = text(c.key, 32), label = text(c.label, 100), weight = bounded(c.weight, 100, 'Ağırlık');
-    if (!/^[a-z][a-z0-9_]*$/.test(key) || keys.has(key) || !label || weight === 0) invalid('Ölçüt geçersiz.');
+    if (!/^[a-z][a-z0-9_]*$/.test(key) || keys.has(key) || !label) invalid('Ölçüt geçersiz.');
     keys.add(key);
     return { key, label, weight };
   });
+  if (!criteria.some(c => c.weight > 0)) invalid('En az bir ölçütün ağırlığı pozitif olmalıdır.');
   const deadline = b.responseDeadline == null || b.responseDeadline === '' ? null : text(b.responseDeadline, 64);
   if (deadline && (!/(Z|[+-]\d\d:\d\d)$/.test(deadline) || !Number.isFinite(Date.parse(deadline)))) invalid('Saat dilimli son yanıt tarihi gereklidir.');
   return { criteria, classPriority: bounded(b.classPriority ?? 0, 100, 'Sınıf önceliği'),
@@ -72,6 +75,10 @@ async function lockedApplication(client: PoolClient, eventId: string, id: string
   if (!app) throw new AppError('NOT_FOUND', 'Başvuru bulunamadı.');
   return app;
 }
+function forbidOwnApplication(principal: AuthenticatedPrincipal, app: EventApplicationRecord) {
+  if (app.applicantUserId === principal.userId)
+    throw new AppError('FORBIDDEN', 'Kendi başvurunuzda değerlendirme veya karar işlemi yapamazsınız.');
+}
 async function audit(client: PoolClient, principal: AuthenticatedPrincipal, eventId: string, id: string,
   action: string, metadata: Record<string, unknown> = {}) {
   await insertAuditLog({ actorUserId: principal.userId, action, resourceType: 'event_application',
@@ -83,13 +90,20 @@ export async function getSelection(principal: AuthenticatedPrincipal, slug: stri
   return transaction(event.id, async client => {
     const settings = await getSelectionSettings(event.id, client);
     const result = await listSelectionRows(event.id, principal.userId, settings, filters, client);
-    return { ...result, settings };
+    const managed = await findManagedEventBySlug(slug, client);
+    return { ...result, settings, criteriaLocked: await hasSelectionEvaluations(client, event.id),
+      categories: managed?.settings.categories.map(c => c.name) ?? [] };
   });
 }
 export async function updateSelectionSettings(principal: AuthenticatedPrincipal, slug: string, raw: unknown) {
   const event = await authorized(principal, slug);
   const settings = validateSettings(raw);
   return transaction(event.id, async client => {
+    const current = await getSelectionSettings(event.id, client);
+    const keys = new Set(current.criteria.map(c => c.key));
+    if (await hasSelectionEvaluations(client, event.id) &&
+      (settings.criteria.length !== keys.size || settings.criteria.some(c => !keys.has(c.key))))
+      conflict('Değerlendirme başladıktan sonra ölçüt eklenemez veya silinemez.');
     await saveSelectionSettings(client, event.id, settings);
     await audit(client, principal, event.id, event.id, 'selection:settings');
     return settings;
@@ -100,6 +114,7 @@ export async function evaluateApplication(principal: AuthenticatedPrincipal, slu
   const b = object(raw);
   return transaction(event.id, async client => {
     const app = await lockedApplication(client, event.id, id);
+    forbidOwnApplication(principal, app);
     if (!['submitted','under_review','waitlisted'].includes(app.applicationStatus)) conflict('Bu başvuru değerlendirilemez.');
     const settings = await getSelectionSettings(event.id, client);
     const input = object(b.scores);
@@ -137,6 +152,7 @@ export async function decideApplication(principal: AuthenticatedPrincipal, slug:
 async function applyDecision(client: PoolClient, principal: AuthenticatedPrincipal,
   event: {id:string;name:string}, slug:string, id:string, decision:'accepted'|'waitlisted'|'rejected', reason:string) {
     const app = await lockedApplication(client,event.id,id);
+    forbidOwnApplication(principal, app);
     if (!canTransition(app.applicationStatus, decision)) conflict('Durum geçişi geçersiz.');
     const settings = await getSelectionSettings(event.id, client);
     if (decision === 'accepted') {
@@ -157,7 +173,7 @@ async function applyDecision(client: PoolClient, principal: AuthenticatedPrincip
     const type = decision === 'accepted' ? (app.applicationStatus === 'waitlisted' ? 'waitlist_invited' : 'selection_accepted')
       : decision === 'waitlisted' ? 'selection_waitlisted' : 'selection_rejected';
     const body = decision === 'accepted'
-      ? event.name + ' için davet edildiniz. Oturumunuzla /events/' + slug + '/participation adresinden yanıtlayın. Son tarih: ' + settings.responseDeadline
+      ? event.name + ' için davet edildiniz. Oturumunuzla /events/' + slug + '/participation adresinden yanıtlayın. Son tarih: ' + formatIstanbulDeadline(settings.responseDeadline!)
       : decision === 'waitlisted' ? event.name + ' için yedek listesine alındınız.' : event.name + ' başvurunuz kabul edilmedi.';
     await notify(client,app,event.name,type,'selection:' + id + ':' + decision + ':' + randomUUID(),body);
     await audit(client,principal,event.id,id,'selection:decision',{ decision, manual: !!reason });
@@ -176,17 +192,22 @@ export async function inviteNextWaitlisted(principal: AuthenticatedPrincipal, sl
   });
 }
 
-export async function getOwnInvitation(principal: AuthenticatedPrincipal, slug: string) {
+export async function getParticipationEvent(principal: AuthenticatedPrincipal | null, slug: string) {
   const event = await findManagedEventBySlug(slug);
-  if (!event) throw new AppError('NOT_FOUND','Etkinlik bulunamadı.');
+  const visible = event && ['published','archived'].includes(event.status) && event.settings.visibility.public;
+  if (!event || (!visible && (!principal || !(await findApplicationByEventAndUser(event.id,principal.userId)))))
+    throw new AppError('NOT_FOUND','Etkinlik bulunamadı.');
+  return event;
+}
+export async function getOwnInvitation(principal: AuthenticatedPrincipal, slug: string) {
+  const event = await getParticipationEvent(principal, slug);
   return transaction(event.id, async client => {
     const invite = await pendingInvitation(client,event.id,principal.userId);
     return invite ? { code: invitationCode(invite.id), expiresAt: invite.expiresAt } : null;
   });
 }
 export async function respondToInvitation(principal: AuthenticatedPrincipal, slug: string, raw: unknown) {
-  const event = await findManagedEventBySlug(slug);
-  if (!event) throw new AppError('NOT_FOUND','Etkinlik bulunamadı.');
+  const event = await getParticipationEvent(principal, slug);
   const b = object(raw);
   if (typeof b.code !== 'string' || !/^[a-f0-9]{64}$/.test(b.code)) invalid('Katılım kodu geçersiz.');
   if (b.decision !== 'confirm' && b.decision !== 'decline') invalid('Yanıt geçersiz.');
@@ -221,10 +242,14 @@ export async function checkApplicationGithub(principal: AuthenticatedPrincipal, 
   adapter: GithubReviewAdapter = disabledGithubAdapter) {
   const event = await authorized(principal,slug);
   // Release all locks before invoking the adapter.
-  const app = await transaction(event.id, client => lockedApplication(client,event.id,id));
+  const app = await transaction(event.id, async client => {
+    const application = await lockedApplication(client,event.id,id);
+    forbidOwnApplication(principal, application);
+    return application;
+  });
   const result = await inspectGithub(adapter,app.githubUrl);
   await transaction(event.id, async client => {
-    await lockedApplication(client,event.id,id);
+    forbidOwnApplication(principal, await lockedApplication(client,event.id,id));
     await saveGithubCheck(client,id,result.status);
     await audit(client,principal,event.id,id,'selection:github_check',{ status: result.status });
   });
@@ -258,7 +283,7 @@ export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug
     for (const status of ['accepted','waitlisted']) {
       for(let page=1;;page++) {
         const result=await listSelectionRows(event.id,principal.userId,settings,{status,page,size:100},client);
-        for(const row of result.rows) lines.push([row.id,row.fullName,row.category,status,String(row.total)]);
+        for(const row of result.rows) lines.push([row.id,row.fullName,row.category,status,row.total === null ? '' : String(row.total)]);
         if(page*100>=result.count) break;
       }
     }

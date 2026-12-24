@@ -39,6 +39,11 @@ export async function saveSelectionSettings(client: PoolClient, eventId: string,
     response_deadline=excluded.response_deadline`, [eventId,JSON.stringify(settings.criteria),settings.classPriority,
     settings.rejectionPriority,settings.responseDeadline]);
 }
+export async function hasSelectionEvaluations(client: PoolClient, eventId: string) {
+  const result = await client.query(`SELECT EXISTS(SELECT 1 FROM application_evaluations ev
+    JOIN event_applications a ON a.id=ev.application_id WHERE a.event_id=$1) AS present`, [eventId]);
+  return Boolean(result.rows[0].present);
+}
 export async function listSelectionRows(eventId: string, reviewer: string, settings: SelectionSettings,
   filters: SelectionFilters, client?: PoolClient): Promise<{ rows: SelectionRow[]; count: number }> {
   const order = filters.sort === 'name' ? '"fullName" ASC, id ASC'
@@ -48,7 +53,7 @@ export async function listSelectionRows(eventId: string, reviewer: string, setti
   const size = Math.max(1, Math.min(100, Math.trunc(filters.size || 20)));
   const result = await (client ?? getDatabasePool()).query(
     `WITH base AS (
-      SELECT a.id::text AS id, a.full_name AS "fullName", a.category, a.class_year AS "classYear", a.department,
+      SELECT a.id::text AS id, (a.applicant_user_id=$2) AS "isOwn", a.full_name AS "fullName", a.category, a.class_year AS "classYear", a.department,
         a.application_status AS "applicationStatus", a.email_verification_status AS "emailVerificationStatus",
         a.student_status_verification AS "studentStatusVerification", a.github_url AS "githubUrl",
         a.portfolio_url AS "portfolioUrl", coalesce(pr.items,'[]'::jsonb) AS "previousRejections",
@@ -68,12 +73,12 @@ export async function listSelectionRows(eventId: string, reviewer: string, setti
       LEFT JOIN LATERAL (
         SELECT avg(v.score)::float8 AS score, count(*) AS n FROM (
           SELECT sum((ev.scores->> (c->>'key'))::numeric * (c->>'weight')::numeric)
-            / sum((c->>'weight')::numeric) AS score
+            / NULLIF(sum((c->>'weight')::numeric),0) AS score
           FROM application_evaluations ev
           CROSS JOIN jsonb_array_elements($3::jsonb) c
-          WHERE ev.application_id=a.id AND ev.scores ? (c->>'key')
+          WHERE ev.application_id=a.id AND ev.scores ? (c->>'key') AND (c->>'weight')::numeric>0
           GROUP BY ev.reviewer_id
-          HAVING count(*)=jsonb_array_length($3::jsonb)
+          HAVING count(*)=(SELECT count(*) FROM jsonb_array_elements($3::jsonb) x WHERE (x->>'weight')::numeric>0)
         ) v
       ) sc ON true
       LEFT JOIN github_review_checks gh ON gh.application_id=a.id
@@ -97,7 +102,9 @@ export async function listSelectionRows(eventId: string, reviewer: string, setti
       filters.previousRejection === 'true' ? true : filters.previousRejection === 'false' ? false : null,
       size,(page-1)*size,Boolean(filters.eligible)]);
   const rows = result.rows[0].rows as (SelectionRow & { id: number | string })[];
-  return { rows: rows.map(r => ({...r,id:String(r.id)})), count: result.rows[0].count };
+  return { rows: rows.map(r => ({...r,id:String(r.id), ...(r.isOwn ? {
+    weightedScore:null,classBonus:null,rejectionBonus:null,total:null,myScores:{},myNote:'',reviewerCount:0,
+  } : {})})), count: result.rows[0].count };
 }
 export async function writeEvaluation(client: PoolClient, id: string, reviewer: string, scores: Record<string,number>, note: string) {
   await client.query(`INSERT INTO application_evaluations(application_id,reviewer_id,scores,private_note)

@@ -128,6 +128,119 @@ test('G01 selection and participation enforce event boundaries and concurrency',
   const action=(e,who,body)=>req(e.path,who,body);
   const decide=(e,id,decision='accepted',reason='')=>action(e,org,{action:'decide',id,decision,reason});
   const list=(e,who=org,query='')=>req(e.path+query,who);
+  await t.test('own applications cannot be reviewed, decided or checked by their owner',async()=>{
+    const e=await event('self',3), id=await application(e,org,'self');
+    const identity=(await pool.query(`SELECT full_name AS "fullName",student_number AS "studentNumber",
+      faculty,department,class_year AS "classYear" FROM event_applications WHERE id=$1`,[id])).rows[0];
+    const name=(await import('node:crypto')).randomUUID().replaceAll('-','')+'.pdf';
+    const doc=(await pool.query(`INSERT INTO application_documents(application_id,event_id,owner_user_id,
+      document_kind,original_filename,safe_storage_name,storage_relative_path,storage_zone,declared_mime_type,
+      detected_mime_type,byte_size,sha256,scan_status)
+      VALUES($1,$2,$3,'student_certificate','synthetic.pdf',$4,$5,'private_clean',
+        'application/pdf','application/pdf',10,$6,'clean') RETURNING id::text`,
+      [id,e.id,org.id,name,'clean/'+name,'a'.repeat(64)])).rows[0].id;
+    const reviewPath='/api/organizer/events/'+e.slug+'/applications/'+id+'/student-status';
+    const attempts=[];
+    for(const admin of [false,true]) {
+      if(admin) {
+        await pool.query("INSERT INTO user_global_roles(user_id,role_code) VALUES($1,'system_admin')",[org.id]);
+      }
+      await pool.query("UPDATE event_applications SET application_status='under_review' WHERE id=$1",[id]);
+      const actor=org;
+      for(const body of [{action:'evaluate',id,scores:{general:88},note:'Synthetic note'},
+        {action:'github',id},{action:'decide',id,decision:'waitlisted'},
+        {action:'decide',id,decision:'rejected'},{action:'decide',id,decision:'accepted',reason:'Synthetic'}]) {
+        await pool.query("UPDATE event_applications SET application_status='under_review' WHERE id=$1",[id]);
+        attempts.push((await action(e,actor,body)).status);
+      }
+      attempts.push((await req(reviewPath,actor,{decision:'verified',documentId:doc,identity},'PATCH')).status);
+      if(admin)await pool.query('DELETE FROM user_global_roles WHERE user_id=$1',[org.id]);
+    }
+    await pool.query("UPDATE event_applications SET application_status='under_review' WHERE id=$1",[id]);
+    ok(await action(e,second,{action:'evaluate',id,scores:{general:77},note:'Other note'}));
+    ok(await req(reviewPath,second,{decision:'verified',documentId:doc,identity},'PATCH'));
+    ok(await action(e,second,{action:'decide',id,decision:'waitlisted'}));
+    const row=ok(await list(e,org)).rows.find(r=>r.id===id);
+    const csv=await req(e.path+'/export',org);
+    const invite=await action(e,org,{action:'invite_next',category:'Test'});
+    assert.deepEqual(attempts,Array(12).fill(403));
+    assert.equal(row.total,null); assert.equal(row.weightedScore,null);
+    assert.deepEqual(row.myScores,{}); assert.equal(row.myNote,'');
+    assert.ok(csv.text.includes('"waitlisted",""'));
+    assert.equal(invite.status,403);
+    ok(await action(e,second,{action:'invite_next',category:'Test'}));
+  });
+  await t.test('next waitlisted applicant cannot invite themselves',async()=>{
+    const e=await event('self-next'), id=await application(e,org,'self-next',true,'waitlisted');
+    const own=await action(e,org,{action:'invite_next',category:'Test'});
+    assert.equal(own.status,403);
+    ok(await action(e,second,{action:'invite_next',category:'Test'}));
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'accepted');
+  });
+  await t.test('criteria keys freeze after evaluation; weights can be zero and first review races edits',async()=>{
+    const e=await event('criteria'), id=await application(e,a,'criteria');
+    const initial=ok(await list(e)).settings;
+    ok(await action(e,org,{action:'settings',settings:initial}));
+    ok(await action(e,org,{action:'evaluate',id,scores:{general:88}}));
+    const settings=criteria=>action(e,org,{action:'settings',settings:{...initial,criteria}});
+    const add=await settings([...initial.criteria,{key:'extra',label:'Extra',weight:1}]);
+    const remove=await settings([{key:'extra',label:'Extra',weight:1}]);
+    const rename=await settings([{key:'general',label:'Updated',weight:2}]);
+    assert.deepEqual([add.status,remove.status,rename.status],[409,409,200]);
+    const zero=await settings([{key:'general',label:'Updated',weight:0}]);
+    assert.equal(zero.status,400);
+    const multi=await event('zero');
+    const zeroSettings={...initial,criteria:[{key:'general',label:'General',weight:1},{key:'extra',label:'Extra',weight:0}]};
+    ok(await action(multi,org,{action:'settings',settings:zeroSettings}));
+    const multiApp=await application(multi,b,'zero-weight');
+    ok(await action(multi,org,{action:'evaluate',id:multiApp,scores:{general:88,extra:0}}));
+    assert.equal(ok(await list(multi)).rows[0].total,88);
+    ok(await action(multi,org,{action:'settings',settings:{...zeroSettings,
+      criteria:[{key:'general',label:'General',weight:1},{key:'extra',label:'Extra',weight:1}]}}));
+    assert.equal(ok(await list(multi)).rows[0].total,44);
+    for(let i=0;i<20;i++) {
+      const race=await event('criteria-race'+i), app=await application(race,a,'criteria-race'+i);
+      const [score,change]=await Promise.all([
+        action(race,org,{action:'evaluate',id:app,scores:{general:88}}),
+        action(race,org,{action:'settings',settings:{...initial,criteria:[...initial.criteria,{key:'extra',label:'Extra',weight:1}]}})
+      ]);
+      assert.ok((score.status===200 && change.status===409)||(score.status===400 && change.status===200));
+      const current=ok(await list(race));
+      if(score.status===200)assert.equal(current.rows[0].total,88);
+    }
+  });
+  await t.test('hidden events match missing events except for their applicants',async()=>{
+    const e=await event('hidden');
+    await pool.query("UPDATE events SET status='draft' WHERE id=$1",[e.id]);
+    await application(e,a,'hidden');
+    const path='/api/events/'+e.slug+'/participation', missing='/api/events/synthetic-missing/participation';
+    const hidden=await req(path,outsider), absent=await req(missing,outsider);
+    const page=await req('/events/'+e.slug+'/participation',outsider);
+    const missingPage=await req('/events/synthetic-missing/participation',outsider);
+    assert.equal(hidden.status,404); assert.deepEqual(hidden.json,absent.json);
+    assert.equal(page.status,404); assert.equal(page.status,missingPage.status);
+    assert.equal((await req(path)).status,401);
+    assert.equal((await req(path,a)).status,200);
+    assert.equal((await req('/events/'+e.slug+'/participation',a)).status,200);
+    ok(await action(e,org,{action:'decide',id:(await pool.query(
+      'SELECT id::text FROM event_applications WHERE event_id=$1',[e.id])).rows[0].id,decision:'accepted',reason:'Synthetic'}));
+    const invitation=ok(await req(path,a)).invitation;
+    ok(await req(path,a,{code:invitation.code,decision:'confirm'}));
+    await pool.query("UPDATE events SET status='published',settings=jsonb_set(settings,'{visibility,public}','false') WHERE id=$1",[e.id]);
+    assert.deepEqual((await req(path,outsider)).json,absent.json);
+    assert.equal((await req('/events/'+e.slug+'/participation',outsider)).status,404);
+  });
+  await t.test('acceptance message renders the next Istanbul day',async()=>{
+    const e=await event('deadline'), id=await application(e,a,'deadline');
+    const deadline=new Date(Date.now()+86400000*3);deadline.setUTCHours(21,30,0,0);
+    const settings=ok(await list(e)).settings;
+    ok(await action(e,org,{action:'settings',settings:{...settings,responseDeadline:deadline.toISOString()}}));
+    ok(await action(e,org,{action:'decide',id,decision:'accepted',reason:'Synthetic'}));
+    const body=(await pool.query('SELECT body_text FROM email_outbox WHERE application_id=$1',[id])).rows[0].body_text;
+    const expected=new Intl.DateTimeFormat('tr-TR',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Istanbul'}).format(deadline);
+    assert.ok(body.includes(expected+' 00.30 (Türkiye saati)'));
+    assert.ok(!body.includes(deadline.toISOString()));
+  });
   await t.test('AC-02: twenty simultaneous last-place decisions',async()=>{
     // Widen the critical section so a missing event lock is observable.
     await pool.query(`CREATE FUNCTION synthetic_selection_delay() RETURNS trigger LANGUAGE plpgsql AS $$

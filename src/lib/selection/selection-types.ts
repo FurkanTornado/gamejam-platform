@@ -25,7 +25,7 @@ export type SelectionRow = {
   id: string; fullName: string; category: string; classYear: number; department: string;
   applicationStatus: ApplicationStatus; emailVerificationStatus: string; studentStatusVerification: string;
   githubUrl: string; portfolioUrl: string; previousRejections: { name: string; year: number }[];
-  weightedScore: number; classBonus: number; rejectionBonus: number; total: number;
+  isOwn: boolean; weightedScore: number | null; classBonus: number | null; rejectionBonus: number | null; total: number | null;
   myScores: Record<string, number>; myNote: string; reviewerCount: number; githubStatus: string | null;
 };
 export type SelectionFilters = {

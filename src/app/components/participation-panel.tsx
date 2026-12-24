@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import styles from './selection.module.css';
+import { formatIstanbulDeadline } from '@/lib/selection/selection-time';
 export function ParticipationPanel({slug}:{slug:string}) {
   const [invitation,setInvitation]=useState<{code:string;expiresAt:string}|null>(null);
   const [loading,setLoading]=useState(true);
@@ -24,11 +25,11 @@ export function ParticipationPanel({slug}:{slug:string}) {
     } catch(e){setError(e instanceof Error?e.message:'Bağlantı hatası.');}
     finally{setLoading(false);}
   }
-  return <section className={styles.panel}><h1>Katılım daveti</h1>
+  return <section className={'management-panel '+styles.panel}><h1>Katılım daveti</h1>
     <p role="status">{loading?'Yükleniyor…':message || (!invitation?'Bekleyen davet yok.':'Davet hazır.')}</p>
     {error && <p role="alert">{error}</p>}
-    {invitation && <><p>Son yanıt {new Date(invitation.expiresAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</p>
-      <button disabled={loading} onClick={()=>void respond('confirm')}>Katılımı onayla</button>
+    {invitation && <><p>Son yanıt: {formatIstanbulDeadline(invitation.expiresAt)}</p>
+      <button className="hero-cta" disabled={loading} onClick={()=>void respond('confirm')}>Katılımı onayla</button>
       <button disabled={loading} onClick={()=>void respond('decline')}>Daveti reddet</button></>}
   </section>;
 }
