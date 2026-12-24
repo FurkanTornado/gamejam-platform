@@ -3,10 +3,9 @@
   top: 0;
   z-index: 40;
   min-height: var(--nav-height);
-  background: var(--surface-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--surface-canvas);
   border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-subtle);
 }
 
 .headerInner {

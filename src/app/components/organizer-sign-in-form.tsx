@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSignInReturnTo } from '@/lib/auth/sign-in-destination.mjs';
+import styles from '@/app/components/organizer-screens.module.css';
 
 type OrganizerSignInFormProps =
   | { mode?: 'organizer' }
@@ -10,6 +11,9 @@ type OrganizerSignInFormProps =
 
 export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
   const router = useRouter();
+  const emailId = useId();
+  const passwordId = useId();
+  const errorId = useId();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const mode = props.mode ?? 'organizer';
@@ -19,6 +23,7 @@ export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setMessage('');
     const form = new FormData(event.currentTarget);
@@ -46,11 +51,41 @@ export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
   }
 
   return (
-    <form className="organizer-sign-in" onSubmit={signIn}>
-      <label>E-posta<input name="email" type="email" autoComplete="username" required /></label>
-      <label>Parola<input name="password" type="password" autoComplete="current-password" required /></label>
-      {message && <p className="form-message" role="status">{message}</p>}
-      <button className="hero-cta" type="submit" disabled={busy}>
+    <form
+      className={`organizer-sign-in ${styles.signInForm}`}
+      onSubmit={signIn}
+      aria-describedby={message ? errorId : undefined}
+    >
+      <div className={styles.field}>
+        <label className={styles.fieldLabel} htmlFor={emailId}>E-posta</label>
+        <input
+          id={emailId}
+          className={styles.input}
+          name="email"
+          type="email"
+          autoComplete="username"
+          required
+          disabled={busy}
+        />
+      </div>
+      <div className={styles.field}>
+        <label className={styles.fieldLabel} htmlFor={passwordId}>Parola</label>
+        <input
+          id={passwordId}
+          className={styles.input}
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          required
+          disabled={busy}
+        />
+      </div>
+      {message && (
+        <p id={errorId} className={`form-message ${styles.bannerError}`} role="alert">
+          {message}
+        </p>
+      )}
+      <button className={`hero-cta ${styles.btnPrimary} ${styles.signInSubmit}`} type="submit" disabled={busy}>
         {busy ? 'Giriş yapılıyor…' : mode === 'applicant' ? 'Başvuru sahibi olarak giriş yap' : 'Organizatör olarak giriş yap'}
       </button>
     </form>
