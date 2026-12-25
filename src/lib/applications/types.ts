@@ -1,4 +1,4 @@
-export const BAUN_MAILBOX_CHANNEL_CODES = ['baun_outlook', 'baun_student_mail'] as const;
+export const BAUN_MAILBOX_CHANNEL_CODES = ['baun_outlook', 'baun_student_mail', 'event_notification'] as const;
 export type BaunMailboxChannel = (typeof BAUN_MAILBOX_CHANNEL_CODES)[number];
 
 export type BaunMailboxInfo = {
@@ -27,6 +27,13 @@ export const BAUN_MAILBOX_CHANNELS: Record<BaunMailboxChannel, BaunMailboxInfo> 
     label: 'BAÜN Öğrenci Mail (@baun.edu.tr)',
     portalUrl: 'https://ogrenci.baun.edu.tr',
     note: 'Bu adres BAÜN Öğrenci Mail (https://ogrenci.baun.edu.tr) posta kutusuna aittir; @ogr.balikesir.edu.tr ile ortak adres veya yönlendirme varsayılmaz.',
+  },
+  event_notification: {
+    channel: 'event_notification',
+    domain: '',
+    label: 'Etkinlik bildirimi (yerel sentetik kutu)',
+    portalUrl: null,
+    note: 'Yalnız yerel sentetik teslim kullanılır; dış e-posta sağlayıcısına bağlanmaz.',
   },
 };
 
@@ -70,6 +77,7 @@ export const OUTBOX_MESSAGE_TYPES = [
   'application_updated',
   'student_status_reviewed',
   'selection_accepted', 'selection_rejected', 'selection_waitlisted', 'waitlist_invited',
+  'training_schedule_changed',
 ] as const;
 export type OutboxMessageType = (typeof OUTBOX_MESSAGE_TYPES)[number];
 
