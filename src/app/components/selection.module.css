@@ -15,4 +15,5 @@
 .panel :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .criterion { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem 1rem; }
 .criterion label { min-width: 0; }
-.cardFeedback { margin: .75rem 0; padding: .5rem .65rem; border-left: 3px solid var(--blue); background: var(--paper); }
+.cardFeedback { margin: .75rem 0; padding: .5rem .65rem; border-left: 3px solid var(--blue); background: var(--paper); scroll-margin-block: 16px; }
+.cardFeedbackError { border-left-color: var(--danger-fg); color: var(--danger-fg); background: var(--danger-bg); }

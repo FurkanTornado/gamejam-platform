@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -91,6 +96,137 @@ async function req(baseUrl, path, { method = 'GET', cookie, body } = {}) {
   }
   return { response, status: response.status, text, json, cookie: cookieFrom(response) };
 }
+
+function loadUiComponents() {
+  const require = createRequire(import.meta.url);
+  const Module = require('node:module');
+  const swc = require('next/dist/build/swc');
+  const resolve = Module._resolveFilename;
+  const oldTs = Module._extensions['.ts'];
+  const oldTsx = Module._extensions['.tsx'];
+  const oldCss = Module._extensions['.css'];
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  try {
+    Module._resolveFilename = function (spec, ...args) {
+      return resolve.call(this, spec.startsWith('@/') ? join(root, 'src', spec.slice(2)) : spec, ...args);
+    };
+    Module._extensions['.ts'] = (module, filename) => {
+      const { code } = swc.transformSync(readFileSync(filename, 'utf8'), {
+        jsc: { parser: { syntax: 'typescript' }, target: 'es2022' },
+        module: { type: 'commonjs' },
+      });
+      module._compile(code, filename);
+    };
+    Module._extensions['.tsx'] = (module, filename) => {
+      const { code } = swc.transformSync(readFileSync(filename, 'utf8'), {
+        jsc: { parser: { syntax: 'typescript', tsx: true }, transform: { react: { runtime: 'automatic' } }, target: 'es2022' },
+        module: { type: 'commonjs' },
+      });
+      module._compile(code, filename);
+    };
+    Module._extensions['.css'] = (module) => {
+      module.exports = new Proxy({}, { get: (_, prop) => (typeof prop === 'string' ? prop : '') });
+    };
+    return {
+      statusSummary: require(join(root, 'src/app/components/applicant-status-summary.tsx')),
+      labels: require(join(root, 'src/app/components/applicant-labels.ts')),
+      sectionNav: require(join(root, 'src/app/components/event-section-nav.tsx')),
+    };
+  } finally {
+    Module._resolveFilename = resolve;
+    if (oldTs) Module._extensions['.ts'] = oldTs; else delete Module._extensions['.ts'];
+    if (oldTsx) Module._extensions['.tsx'] = oldTsx; else delete Module._extensions['.tsx'];
+    if (oldCss) Module._extensions['.css'] = oldCss; else delete Module._extensions['.css'];
+  }
+}
+
+test('invitation button, accepted next-step wording, and role-based section links obey rules', () => {
+  const { statusSummary, labels, sectionNav } = loadUiComponents();
+  const baseDetail = (applicationStatus) => ({
+    application: {
+      applicationStatus,
+      emailVerificationStatus: 'verified',
+      studentStatusVerification: 'verified',
+      studentStatusReviewNote: '',
+      resultSummary: '',
+    },
+    documents: [],
+    outboxMessages: [],
+    editable: false,
+    mailboxInfo: {
+      channel: 'event_notification',
+      domain: '',
+      label: 'Etkinlik bildirimi (yerel sentetik kutu)',
+      portalUrl: null,
+      note: 'Yalnız yerel sentetik teslim kullanılır; dış e-posta sağlayıcısına bağlanmaz.',
+    },
+  });
+
+  for (const status of ['accepted', 'waitlisted']) {
+    const html = renderToStaticMarkup(createElement(statusSummary.ApplicantStatusSummary, {
+      eventSlug: 'sentetik-jam',
+      detail: baseDetail(status),
+      registrationOpen: true,
+    }));
+    assert.match(html, /Katılım davetim/, `${status} must show Katılım davetim`);
+    assert.doesNotMatch(html, /yerel sentetik kutu|yerel sentetik teslim/i);
+    assert.match(html, /dış e-posta gönderilmez/i);
+  }
+  for (const status of ['draft', 'submitted', 'under_review', 'rejected', 'withdrawn']) {
+    const html = renderToStaticMarkup(createElement(statusSummary.ApplicantStatusSummary, {
+      eventSlug: 'sentetik-jam',
+      detail: baseDetail(status),
+      registrationOpen: true,
+    }));
+    assert.doesNotMatch(html, /Katılım davetim/, `${status} must NOT show Katılım davetim`);
+  }
+
+  const acceptedNext = labels.getNextStepInfo(baseDetail('accepted'), 'sentetik-jam', true);
+  assert.doesNotMatch(acceptedNext.title, /yanıtlayın/i);
+  assert.doesNotMatch(acceptedNext.description, /yanıtlayın/i);
+  assert.match(acceptedNext.description, /yanıtladıysanız/i);
+
+  const makePrincipal = (memberships) => ({
+    userId: 'u1',
+    email: 'u1@synthetic.test',
+    name: 'U1',
+    displayName: 'U1',
+    accountStatus: 'active',
+    sessionId: 's1',
+    globalRoles: [],
+    eventMemberships: memberships,
+  });
+  const renderNav = (principal) => renderToStaticMarkup(createElement(sectionNav.EventSectionNav, {
+    slug: 'sentetik-jam',
+    eventId: '10',
+    principal,
+    current: 'apply',
+  }));
+  assert.equal(renderNav(null), '');
+  const applicantHtml = renderNav(makePrincipal([{ id: '1', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'applicant', status: 'active' }]));
+  assert.match(applicantHtml, /Başvuru/);
+  assert.match(applicantHtml, /Katılım/);
+  assert.doesNotMatch(applicantHtml, /Eğitimler|Kişisel hakediş/);
+
+  const participantHtml = renderNav(makePrincipal([{ id: '2', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'participant', status: 'active' }]));
+  assert.match(participantHtml, /Eğitimler/);
+  assert.doesNotMatch(participantHtml, /Kişisel hakediş/);
+
+  for (const staffRole of ['instructor', 'assistant']) {
+    const staffHtml = renderNav(makePrincipal([{ id: '3', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: staffRole, status: 'active' }]));
+    assert.match(staffHtml, /Eğitimler/);
+    assert.match(staffHtml, /Kişisel hakediş/);
+  }
+
+  // Revoked or cross-event or jury/organizer-only must not expose staff/participant links.
+  const revokedHtml = renderNav(makePrincipal([
+    { id: '4', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'instructor', status: 'revoked' },
+    { id: '5', eventId: '99', eventSlug: 'other', eventName: 'O', roleCode: 'participant', status: 'active' },
+    { id: '6', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'jury', status: 'active' },
+    { id: '7', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'organizer', status: 'active' },
+  ]));
+  assert.doesNotMatch(revokedHtml, /Eğitimler|Kişisel hakediş/);
+});
 
 test('applicant and participation component contracts avoid forbidden technical leaks', async () => {
   const participationPanel = await readFile(
@@ -331,8 +467,9 @@ test('applicant and participation screens render warm design, states, and keep s
   assert.match(authApplySubmitted.text, /Sonuç/);
   assert.match(authApplySubmitted.text, /Bildirim Geçmişi/);
   assert.match(authApplySubmitted.text, /Başvuru Belgeleri/);
-  assert.match(authApplySubmitted.text, /Katılım davetim/);
-  assert.doesNotMatch(visibleText(authApplySubmitted.text), /yerel sentetik başvuru|E-posta Outbox|\boutbox\b|quarantine|private_clean|PostgreSQL/i);
+  assert.doesNotMatch(authApplySubmitted.text, /Katılım davetim/, 'submitted application without invitation must not show Katılım davetim');
+  assert.match(authApplySubmitted.text, /aria-label="Etkinlik bölümleri"/);
+  assert.doesNotMatch(visibleText(authApplySubmitted.text), /yerel sentetik başvuru|yerel sentetik kutu|E-posta Outbox|\boutbox\b|quarantine|private_clean|PostgreSQL/i);
 
   // 6. Closed registration window state
   const closedApply = await req(baseUrl, `/events/${closedSlug}/apply`, { cookie });

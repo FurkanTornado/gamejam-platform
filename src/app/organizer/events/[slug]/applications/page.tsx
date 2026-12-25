@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import {
@@ -9,6 +8,7 @@ import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { AppError } from '@/lib/errors/app-error';
 import { getOrganizerEvent } from '@/lib/events/event-management';
 import { OrganizerApplicationsPanel } from '@/app/components/organizer-applications-panel';
+import { OrganizerHeader } from '@/app/components/organizer-header';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 
 export const dynamic = 'force-dynamic';
@@ -21,18 +21,16 @@ export default async function OrganizerEventApplicationsPage({ params }: PagePro
 
   if (!principal) {
     return (
-      <main className="site-shell organizer-shell">
-        <header className="site-header">
-          <Link className="brand" href="/">
-            Game Jam Platform
-          </Link>
-        </header>
-        <section className="management-panel sign-in-panel">
-          <p className="eyebrow">ORGANİZATÖR ALANI</p>
-          <h1>Giriş gerekli</h1>
-          <OrganizerSignInForm />
-        </section>
-      </main>
+      <>
+        <OrganizerHeader authenticated={false} />
+        <main id="icerik" tabIndex={-1} className="site-shell organizer-shell">
+          <section className="management-panel sign-in-panel">
+            <p className="eyebrow">ORGANİZATÖR ALANI</p>
+            <h1>Giriş gerekli</h1>
+            <OrganizerSignInForm />
+          </section>
+        </main>
+      </>
     );
   }
 
@@ -44,37 +42,25 @@ export default async function OrganizerEventApplicationsPage({ params }: PagePro
     ]);
 
     return (
-      <main className="site-shell organizer-shell">
-        <header className="site-header">
-          <Link className="brand" href="/">
-            Game Jam Platform
-          </Link>
-          <nav aria-label="Organizatör gezinme">
-            <Link className="nav-link" href={`/organizer/events/${event.slug}/selection`}>Aday seçimi</Link>
-            <Link className="nav-link" href={`/organizer/events/${event.slug}`}>
-              Etkinlik ayarları
-            </Link>
-            <Link className="nav-link" href="/organizer/events">
-              Etkinlik listesi
-            </Link>
-          </nav>
-        </header>
+      <>
+        <OrganizerHeader authenticated event={{ slug: event.slug }} />
+        <main id="icerik" tabIndex={-1} className="site-shell organizer-shell">
+          <section className="archive-intro editor-intro">
+            <p className="eyebrow">BAŞVURU VE BELGE YÖNETİMİ</p>
+            <h1>{event.name} — Başvurular</h1>
+            <p>
+              Yetkili organizatör inceleme alanı. Sentetik e-Devlet öğrenci belgeleri manuel
+              incelenir; gerçek OBS veya canlı SMTP bağlantısı yoktur.
+            </p>
+          </section>
 
-        <section className="archive-intro editor-intro">
-          <p className="eyebrow">BAŞVURU VE BELGE YÖNETİMİ</p>
-          <h1>{event.name} — Başvurular</h1>
-          <p>
-            Yetkili organizatör inceleme alanı. Sentetik e-Devlet öğrenci belgeleri manuel
-            incelenir; gerçek OBS veya canlı SMTP bağlantısı yoktur.
-          </p>
-        </section>
-
-        <OrganizerApplicationsPanel
-          eventSlug={event.slug}
-          initialApplications={applications}
-          initialConfig={config}
-        />
-      </main>
+          <OrganizerApplicationsPanel
+            eventSlug={event.slug}
+            initialApplications={applications}
+            initialConfig={config}
+          />
+        </main>
+      </>
     );
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();

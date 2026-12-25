@@ -95,6 +95,76 @@ const initialMonth = (sessions: Array<Record<string, any>>) => {
   return `${year}-${month}`;
 };
 
+type PendingQrEntry = {
+  slug: string;
+  trainingId: string;
+  code: string;
+};
+
+let pendingQrInTab: PendingQrEntry | null = null;
+
+export function savePendingQrForTab(slug: string, trainingId: string, code: string): void {
+  pendingQrInTab = { slug, trainingId, code };
+}
+
+export function consumePendingQrForTab(slug: string): { trainingId: string; code: string } | null {
+  const entry = pendingQrInTab;
+  if (!entry) return null;
+  pendingQrInTab = null;
+  if (entry.slug !== slug) return null;
+  return { trainingId: entry.trainingId, code: entry.code };
+}
+
+export function clearPendingQrForTab(): void {
+  pendingQrInTab = null;
+}
+
+export type QrSubmitOutcome = 'success' | 'invalid_or_expired' | 'other';
+
+export const NETWORK_ERROR_MESSAGE =
+  'Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+export const SERVER_ERROR_MESSAGE =
+  'Sunucu şu anda yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.';
+
+export function normalizeClientErrorMessage(error: unknown, fallback = 'İşlem başarısız.'): string {
+  if (error instanceof TypeError) {
+    return NETWORK_ERROR_MESSAGE;
+  }
+  if (error instanceof Error) {
+    if (/failed to fetch|networkerror|load failed|fetch failed/i.test(error.message)) {
+      return NETWORK_ERROR_MESSAGE;
+    }
+    if (error.message.trim()) {
+      return error.message;
+    }
+  }
+  return fallback;
+}
+
+export function isDefinitiveQrInvalidOrExpiredError(
+  status: number,
+  errorBody: { code?: unknown; message?: unknown } | null | undefined,
+): boolean {
+  if (status < 400 || status >= 500) return false;
+  const code = typeof errorBody?.code === 'string' ? errorBody.code : '';
+  const message = typeof errorBody?.message === 'string' ? errorBody.message : '';
+  if (code === 'INVALID_TOKEN') return true;
+  if (code === 'VALIDATION_ERROR' && /süresi dol|geçersiz veya yenilenmiş/i.test(message)) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldClearQrCode(outcome: QrSubmitOutcome, fromQrPrefill: boolean): boolean {
+  if (outcome === 'success') return true;
+  if (outcome === 'invalid_or_expired') return fromQrPrefill;
+  return false;
+}
+
+export function hasPendingQrForTab(slug: string): boolean {
+  return Boolean(pendingQrInTab && pendingQrInTab.slug === slug);
+}
+
 function clearHashFromAddressBar() {
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
 }
@@ -116,28 +186,49 @@ function readQrFragment(): { trainingId: string; code: string } | 'invalid' | nu
   return { trainingId, code };
 }
 
-export function TrainingSignInNotice() {
-  const [hadQrFragment, setHadQrFragment] = useState(false);
+export function TrainingSignInNotice({ slug }: { slug: string }) {
+  const [noticeState, setNoticeState] = useState<'none' | 'saved' | 'invalid'>('none');
 
   useEffect(() => {
     const consumeHash = () => {
       const parsed = readQrFragment();
-      if (parsed !== null) {
-        setHadQrFragment(true);
+      if (parsed === 'invalid') {
+        clearPendingQrForTab();
+        setNoticeState('invalid');
+        return;
+      }
+      if (parsed) {
+        savePendingQrForTab(slug, parsed.trainingId, parsed.code);
+        setNoticeState('saved');
+        return;
+      }
+      if (hasPendingQrForTab(slug)) {
+        setNoticeState('saved');
+      } else {
+        clearPendingQrForTab();
+        setNoticeState('none');
       }
     };
     consumeHash();
     window.addEventListener('hashchange', consumeHash);
     return () => window.removeEventListener('hashchange', consumeHash);
-  }, []);
+  }, [slug]);
 
-  if (!hadQrFragment) return null;
+  if (noticeState === 'invalid') {
+    return (
+      <p className={styles.error} role="alert">
+        QR bağlantısı geçersiz veya eksik. Giriş yaptıktan sonra kodu elle girebilirsiniz.
+      </p>
+    );
+  }
+
+  if (noticeState !== 'saved') return null;
 
   return (
     <p className={styles.notice} role="status">
-      QR yoklama kodu algılandı ve güvenlik için adres çubuğundan temizlendi. Ortak giriş ekranı
-      girişten sonra başvuru sayfasına yönlendirdiği için, giriş yaptıktan sonra lütfen QR kodunu
-      yeniden okutun.
+      QR yoklama kodu bu sekmede geçici olarak tutuldu ve adres çubuğundan temizlendi. Giriş
+      yaptıktan sonra yoklama formuna hazır gelecektir; katılımınız siz düğmeye bastığınızda
+      kaydedilir.
     </p>
   );
 }
@@ -171,10 +262,9 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
   const isParticipant = data.isParticipant ?? participant;
 
   useEffect(() => {
-    const applyHash = () => {
-      const parsed = readQrFragment();
-      if (!parsed) return;
+    const applyPending = (parsed: { trainingId: string; code: string } | 'invalid') => {
       if (parsed === 'invalid') {
+        clearPendingQrForTab();
         setQrPrefill(null);
         setError('QR bağlantısı geçersiz veya eksik. İsterseniz kodu elle girebilirsiniz.');
         return;
@@ -205,16 +295,32 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
       setQrPrefill({ trainingId: parsed.trainingId, status: 'ready' });
     };
 
+    const applyHash = () => {
+      const parsed = readQrFragment();
+      if (parsed) {
+        clearPendingQrForTab();
+        applyPending(parsed);
+        return;
+      }
+      const saved = consumePendingQrForTab(slug);
+      if (saved) {
+        applyPending(saved);
+      }
+    };
+
     applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
-  }, []);
+  }, [slug]);
 
   useEffect(() => {
     if (qrPrefill?.status !== 'ready' || mode !== 'list') return;
     const card = document.getElementById(`training-card-${qrPrefill.trainingId}`);
     if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced =
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.motion === 'reduced';
+      card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
       const button = card.querySelector<HTMLButtonElement>('button[data-qr-submit="true"]');
       button?.focus({ preventScroll: true });
     }
@@ -227,11 +333,14 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
     setLoading(true);
     try {
       const response = await fetch(`/api/events/${slug}/training`, { cache: 'no-store' });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error?.message ?? 'Eğitim bilgileri alınamadı.');
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        const fallback = response.status >= 500 ? SERVER_ERROR_MESSAGE : 'Eğitim bilgileri alınamadı.';
+        throw new Error(body?.error?.message ?? fallback);
+      }
       setData(body);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'İşlem başarısız.');
+      setError(normalizeClientErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -246,14 +355,54 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message ?? 'İşlem tamamlanamadı.');
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        const fallback = response.status >= 500 ? SERVER_ERROR_MESSAGE : 'İşlem tamamlanamadı.';
+        throw new Error(result?.error?.message ?? fallback);
+      }
       setMessage(successText);
       await reload();
       return result;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'İşlem başarısız.');
+      setError(normalizeClientErrorMessage(e));
       return null;
+    }
+  }
+
+  async function submitQrAttendance(trainingId: string, code: string, fromQrPrefill: boolean) {
+    setError('');
+    setMessage('');
+    let outcome: QrSubmitOutcome = 'other';
+    try {
+      const response = await fetch(`/api/events/${slug}/training`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'qr_submit', trainingId, code }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) {
+        outcome = isDefinitiveQrInvalidOrExpiredError(response.status, result?.error)
+          ? 'invalid_or_expired'
+          : 'other';
+        const fallback = response.status >= 500 ? SERVER_ERROR_MESSAGE : 'İşlem tamamlanamadı.';
+        setError(result?.error?.message ?? fallback);
+        return;
+      }
+      outcome = 'success';
+      setMessage('Yoklamanız kaydedildi.');
+      if (shouldClearQrCode(outcome, fromQrPrefill)) {
+        setQrInputs((old) => ({ ...old, [trainingId]: '' }));
+        setQrPrefill((old) => (old?.trainingId === trainingId ? null : old));
+      }
+      await reload();
+    } catch (e) {
+      outcome = 'other';
+      setError(normalizeClientErrorMessage(e));
+    } finally {
+      if (outcome !== 'success' && shouldClearQrCode(outcome, fromQrPrefill)) {
+        setQrInputs((old) => ({ ...old, [trainingId]: '' }));
+        setQrPrefill((old) => (old?.trainingId === trainingId ? null : old));
+      }
     }
   }
 
@@ -556,19 +705,17 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                     onSubmit={(event) => {
                       event.preventDefault();
                       const code = qrInputs[session.id] ?? '';
-                      void post({ action: 'qr_submit', trainingId: session.id, code }, 'Yoklamanız kaydedildi.').then((result) => {
-                        if (result) {
-                          setQrInputs((old) => ({ ...old, [session.id]: '' }));
-                          setQrPrefill((old) => (old?.trainingId === String(session.id) ? null : old));
-                        }
-                      });
+                      void submitQrAttendance(String(session.id), code, isQrReady);
                     }}
                   >
                     <label>
                       QR kodundaki katılım kodu
                       <input
                         value={qrInputs[session.id] ?? ''}
-                        onChange={(e) => setQrInputs((old) => ({ ...old, [session.id]: e.target.value }))}
+                        onChange={(e) => {
+                          setQrInputs((old) => ({ ...old, [session.id]: e.target.value }));
+                          setQrPrefill((old) => (old?.trainingId === String(session.id) ? null : old));
+                        }}
                         required
                       />
                     </label>

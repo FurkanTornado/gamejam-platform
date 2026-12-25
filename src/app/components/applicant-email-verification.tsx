@@ -38,7 +38,7 @@ export function ApplicantEmailVerification({
       return;
     }
     if (!/^[a-fA-F0-9]{48}$/.test(trimmed)) {
-      setTokenError('Doğrulama kodu 48 karakterlik harf ve rakamlardan oluşmalıdır.');
+      setTokenError('Geçerli bir 48 karakterlik doğrulama kodu girin.');
       inputRef.current?.focus();
       return;
     }
@@ -88,7 +88,7 @@ export function ApplicantEmailVerification({
         return;
       }
       setStatusMessage(
-        'Yeni tek kullanımlık doğrulama kaydı oluşturuldu. Bu ortamda dış e-posta gönderimi yapılmaz; yeni kodu yukarıdaki alana girerek adresinizi onaylayabilirsiniz.',
+        'Yeni doğrulama kodu oluşturuldu. Bu sürümde dış e-posta gönderilmez; kodu yukarıdaki alana girerek adresinizi doğrulayabilirsiniz.',
       );
       await onRefresh();
     } catch {
@@ -135,9 +135,8 @@ export function ApplicantEmailVerification({
       ) : (
         <form className={styles.verifyForm} onSubmit={handleVerify} noValidate>
           <p className={styles.fieldHint}>
-            Doğrulama kodu tek kullanımlıktır ve yalnızca bu başvuruda kayıtlı e-posta adresine
-            bağlıdır. Bu ortamda canlı e-posta gönderimi yapılmaz; doğrulama kaydı uygulama içinde
-            tutulur.
+            Doğrulama kodu tek kullanımlıktır ve yalnızca kayıtlı e-posta adresiniz için
+            geçerlidir. Bu sürümde dış e-posta gönderilmez; bildirimler uygulama içinde tutulur.
           </p>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="verify-token-input">

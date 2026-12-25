@@ -5,9 +5,11 @@ import { useRouter } from 'next/navigation';
 import { getSignInReturnTo } from '@/lib/auth/sign-in-destination.mjs';
 import styles from '@/app/components/organizer-screens.module.css';
 
+type ApplicantSignInSection = 'apply' | 'participation' | 'training' | 'payouts';
+
 type OrganizerSignInFormProps =
   | { mode?: 'organizer' }
-  | { mode: 'applicant'; eventSlug: string };
+  | { mode: 'applicant'; eventSlug: string; section?: ApplicantSignInSection };
 
 export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
   const router = useRouter();
@@ -18,7 +20,7 @@ export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
   const [busy, setBusy] = useState(false);
   const mode = props.mode ?? 'organizer';
   const returnTo = props.mode === 'applicant'
-    ? getSignInReturnTo('applicant', props.eventSlug)
+    ? getSignInReturnTo('applicant', props.eventSlug, props.section ?? 'apply')
     : getSignInReturnTo('organizer');
 
   async function signIn(event: FormEvent<HTMLFormElement>) {

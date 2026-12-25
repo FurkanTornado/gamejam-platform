@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { AppError } from '@/lib/errors/app-error';
 import { getParticipationEvent } from '@/lib/selection/selection-service';
+import { EventSectionNav } from '@/app/components/event-section-nav';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { ParticipationPanel } from '@/app/components/participation-panel';
@@ -42,14 +43,18 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
         <div className={`container ${styles.wrap}`}>
           <div className={styles.topbar}>
             <div className={styles.topbarLinks}>
-              <Link className={styles.backLink} href={`/events/${event.slug}/apply`}>
-                <span aria-hidden="true">←</span> Başvuruma dön
-              </Link>
               {canLinkEventDetail && (
                 <Link className={styles.backLink} href={`/events/${event.slug}`}>
-                  Etkinlik detayı
+                  <span aria-hidden="true">←</span> Etkinlik detayı
                 </Link>
               )}
+              <EventSectionNav
+                slug={event.slug}
+                eventId={event.id}
+                principal={principal}
+                current="participation"
+                showApply={event.status === 'published'}
+              />
             </div>
             {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
           </div>
@@ -73,7 +78,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
               <p className={styles.lead}>
                 Katılım davetinizi görüntülemek ve yanıtlamak için oturum açın.
               </p>
-              <OrganizerSignInForm mode="applicant" eventSlug={event.slug} />
+              <OrganizerSignInForm mode="applicant" eventSlug={event.slug} section="participation" />
             </section>
           )}
         </div>
