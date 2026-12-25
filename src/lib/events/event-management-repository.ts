@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import { getDatabasePool } from '@/lib/db/pool';
+import { createContentRevision } from '@/lib/concurrency/content-revision';
+import { AppError } from '@/lib/errors/app-error';
 import type { EventDraftInput, EventSettings, EventStatus, EventTheme, GameJamEvent } from '@/lib/events/event';
 
 type EventRow = {
@@ -42,7 +44,24 @@ JOIN event_theme_versions AS theme
  AND theme.event_id = event.id`;
 
 function mapEvent(row: EventRow): GameJamEvent {
-  return row;
+  return {
+    ...row,
+    revision: createContentRevision({
+      slug: row.slug,
+      name: row.name,
+      year: row.year,
+      description: row.description,
+      eventDate: row.eventDate,
+      status: row.status,
+      location: row.location,
+      contactEmail: row.contactEmail,
+      rules: row.rules,
+      registrationOpenDate: row.registrationOpenDate,
+      registrationCloseDate: row.registrationCloseDate,
+      settings: row.settings,
+      theme: row.theme,
+    }),
+  };
 }
 
 async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -191,6 +210,7 @@ export async function updateManagedEvent(
   actorUserId: string,
   status: EventStatus,
   action: string,
+  expectedRevision: string,
 ): Promise<GameJamEvent> {
   return withTransaction(async (client) => {
     const currentResult = await client.query<EventRow>(
@@ -200,6 +220,12 @@ export async function updateManagedEvent(
     const current = currentResult.rows[0];
     if (!current) {
       throw new Error('Authorized event disappeared before update.');
+    }
+    if (mapEvent(current).revision !== expectedRevision) {
+      throw new AppError(
+        'CONFLICT',
+        'Etkinlik başka bir sekmede veya organizatör tarafından değiştirildi. Yazdıkların korundu; güncel kaydı yükleyip yeniden düzenleyebilirsin.',
+      );
     }
 
     await client.query(

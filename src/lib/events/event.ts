@@ -81,6 +81,7 @@ export type GameJamEvent = {
   settings: EventSettings;
   theme: EventTheme;
   themeVersion: number;
+  revision: string;
 };
 
 export type EventDraftInput = {

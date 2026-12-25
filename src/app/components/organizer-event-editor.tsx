@@ -154,6 +154,7 @@ export function OrganizerEventEditor({ event }: Props) {
   const router = useRouter();
   const baseId = useId();
   const [draft, setDraft] = useState<EventEditorDraft>(() => buildDraftFromEvent(event));
+  const [revision, setRevision] = useState(event.revision);
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     serializeComparable(buildDraftFromEvent(event)),
   );
@@ -161,6 +162,7 @@ export function OrganizerEventEditor({ event }: Props) {
   const [fieldErrors, setFieldErrors] = useState<ValidationErrors>({});
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [hasConflict, setHasConflict] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Kopyalama formu durumu
@@ -253,7 +255,7 @@ export function OrganizerEventEditor({ event }: Props) {
 
     setBusy(true);
     try {
-      const payload = toPatchPayload(draft);
+      const payload = { ...toPatchPayload(draft), expectedRevision: revision };
       const response = await fetch(`/api/organizer/events/${encodeURIComponent(event.slug)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -265,17 +267,51 @@ export function OrganizerEventEditor({ event }: Props) {
       };
       if (!response.ok || !result.event) {
         setErrorMessage(result.error?.message ?? 'Etkinlik ayarları kaydedilemedi.');
+        setHasConflict(response.status === 409);
         return;
       }
       const nextDraft = buildDraftFromEvent(result.event);
       setDraft(nextDraft);
       setSavedSnapshot(serializeComparable(nextDraft));
       setBaselineStatus(result.event.status);
+      setRevision(result.event.revision);
       setFieldErrors({});
+      setHasConflict(false);
       setStatusMessage('Değişiklikler kaydedildi.');
       router.refresh();
     } catch {
       setErrorMessage('Kayıt isteği tamamlanamadı. Yazdıkların korundu; lütfen tekrar dene.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadCurrentEvent() {
+    if (busy) return;
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      const response = await fetch(`/api/organizer/events/${encodeURIComponent(event.slug)}`, {
+        cache: 'no-store',
+      });
+      const result = (await response.json()) as {
+        event?: GameJamEvent;
+        error?: { message?: string };
+      };
+      if (!response.ok || !result.event) {
+        setErrorMessage(result.error?.message ?? 'Güncel etkinlik ayarları yüklenemedi.');
+        return;
+      }
+      const nextDraft = buildDraftFromEvent(result.event);
+      setDraft(nextDraft);
+      setSavedSnapshot(serializeComparable(nextDraft));
+      setBaselineStatus(result.event.status);
+      setRevision(result.event.revision);
+      setFieldErrors({});
+      setHasConflict(false);
+      setStatusMessage('Güncel etkinlik ayarları yüklendi.');
+    } catch {
+      setErrorMessage('Güncel etkinlik ayarları yüklenemedi. Yazdıkların korundu.');
     } finally {
       setBusy(false);
     }
@@ -358,6 +394,15 @@ export function OrganizerEventEditor({ event }: Props) {
           <p className={styles.bannerDirty} role="status">
             Kaydedilmemiş değişiklikler var. Sayfadan çıkmadan önce ayarları kaydetmeyi unutma.
           </p>
+        )}
+
+        {hasConflict && (
+          <div className={styles.bannerError} role="alert">
+            <p>{errorMessage}</p>
+            <button className={styles.btnSecondary} type="button" onClick={loadCurrentEvent} disabled={busy}>
+              Güncel kaydı yükle
+            </button>
+          </div>
         )}
 
         {errorEntries.length > 0 && (
@@ -943,7 +988,7 @@ export function OrganizerEventEditor({ event }: Props) {
               {statusMessage && (
                 <p className={styles.bannerSuccess} role="status">{statusMessage}</p>
               )}
-              {errorMessage && (
+              {errorMessage && !hasConflict && (
                 <p className={styles.bannerError} role="alert">{errorMessage}</p>
               )}
             </div>

@@ -3,6 +3,7 @@ import { insertAuditLog } from '@/lib/auth/auth-repository';
 import { authorizeEventAction } from '@/lib/auth/authorization-service';
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
+import { isContentRevision } from '@/lib/concurrency/content-revision';
 import { findManagedEventBySlug } from '@/lib/events/event-management-repository';
 import {
   isStudentReviewIdentity,
@@ -126,6 +127,13 @@ export async function updateOrganizerEventApplicationConfig(
   rawPayload: unknown,
 ): Promise<EventApplicationConfig> {
   const { event } = await authorizeEventAction(principal, eventSlug, 'event:manage_settings');
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+    throw new AppError('VALIDATION_ERROR', 'Başvuru ayarları geçerli bir nesne olmalıdır.');
+  }
+  const expectedRevision = (rawPayload as Record<string, unknown>).expectedRevision;
+  if (!isContentRevision(expectedRevision)) {
+    throw new AppError('VALIDATION_ERROR', 'Başvuru ayarları için geçerli bir başlangıç bilgisi gereklidir. Sayfayı yenileyip yeniden dene.');
+  }
   const validated = validateEventApplicationConfigInput(rawPayload);
 
   const saved = await upsertEventApplicationConfig(
@@ -133,6 +141,7 @@ export async function updateOrganizerEventApplicationConfig(
     validated.facultiesDepartments,
     validated.fieldConfig,
     principal.userId,
+    expectedRevision,
   );
 
   await insertAuditLog({

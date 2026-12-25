@@ -355,11 +355,19 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
     status: 'draft',
   };
 
-  const patched = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+  const missingEventRevision = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
     method: 'PATCH',
     cookie: organizerCookie,
     ip: accounts.organizer.ip,
     body: patchPayload,
+  });
+  assert.equal(missingEventRevision.response.status, 400, 'event PATCH without the loaded revision must be rejected');
+
+  const patched = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...patchPayload, expectedRevision: testEvent.revision },
   });
   assert.equal(patched.response.status, 200, `event PATCH failed: ${patched.text}`);
   assert.deepEqual(patched.json.event.settings, patchPayload.settings);
@@ -368,6 +376,91 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
   assert.equal(patched.json.event.contactEmail, patchPayload.contactEmail);
   assert.equal(patched.json.event.registrationOpenDate, patchPayload.registrationOpenDate);
   assert.equal(patched.json.event.registrationCloseDate, patchPayload.registrationCloseDate);
+  assert.match(patched.json.event.revision, /^[a-f0-9]{64}$/);
+
+  const repeatedSave = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...patchPayload, expectedRevision: patched.json.event.revision },
+  });
+  assert.equal(repeatedSave.response.status, 200, `second event save with returned revision failed: ${repeatedSave.text}`);
+
+  // Two-tab reproduction: B saves its location; stale A cannot put the previous value back.
+  const twoTabBaseline = repeatedSave.json.event;
+  const tabB = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...patchPayload, location: 'B sekmesindeki salon', expectedRevision: twoTabBaseline.revision },
+  });
+  assert.equal(tabB.response.status, 200, `second tab save failed: ${tabB.text}`);
+  const tabAStale = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...patchPayload, name: 'A sekmesindeki eski taslak', expectedRevision: twoTabBaseline.revision },
+  });
+  assert.equal(tabAStale.response.status, 409);
+  assert.match(tabAStale.json.error.message, /Yazdıkların korundu/);
+  const afterTabConflict = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+  });
+  assert.equal(afterTabConflict.json.event.location, 'B sekmesindeki salon');
+  assert.equal(afterTabConflict.json.event.name, patchPayload.name);
+
+  // Both tabs submit together with the same revision: exactly one write may commit.
+  const simultaneousBaseline = afterTabConflict.json.event;
+  const simultaneousResults = await Promise.all([
+    requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+      method: 'PATCH', cookie: organizerCookie, ip: accounts.organizer.ip,
+      body: { ...patchPayload, description: 'Eşzamanlı A açıklaması', expectedRevision: simultaneousBaseline.revision },
+    }),
+    requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+      method: 'PATCH', cookie: organizerCookie, ip: accounts.organizer.ip,
+      body: { ...patchPayload, rules: 'Eşzamanlı B kuralları', expectedRevision: simultaneousBaseline.revision },
+    }),
+  ]);
+  assert.deepEqual(simultaneousResults.map(({ response }) => response.status).sort(), [200, 409]);
+  const simultaneousWinner = simultaneousResults.find(({ response }) => response.status === 200);
+  const simultaneousCurrent = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+  });
+  assert.equal(simultaneousCurrent.json.event.revision, simultaneousWinner.json.event.revision);
+  assert.equal(
+    simultaneousCurrent.json.event.description === 'Eşzamanlı A açıklaması' ||
+      simultaneousCurrent.json.event.rules === 'Eşzamanlı B kuralları',
+    true,
+  );
+
+  // Theme is part of the content revision, including when it is the only changed field.
+  const themeBaseline = simultaneousCurrent.json.event;
+  const themeOnly = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: {
+      ...patchPayload,
+      location: themeBaseline.location,
+      name: themeBaseline.name,
+      description: themeBaseline.description,
+      rules: themeBaseline.rules,
+      theme: { ...themeBaseline.theme, accentColor: '#1a6d52' },
+      expectedRevision: themeBaseline.revision,
+    },
+  });
+  assert.equal(themeOnly.response.status, 200, `theme-only save failed: ${themeOnly.text}`);
+  assert.equal(themeOnly.json.event.theme.accentColor, '#1a6d52');
+  assert.equal(themeOnly.json.event.themeVersion, themeBaseline.themeVersion + 1);
+  const preThemeStale = await requestJson(baseUrl, `/api/organizer/events/${testEvent.slug}`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...patchPayload, name: 'Tema öncesi sekme', expectedRevision: themeBaseline.revision },
+  });
+  assert.equal(preThemeStale.response.status, 409, 'theme-only update must invalidate a previously loaded form');
 
   // Confirm DB persistence matches structured form payload identically.
   const dbRow = (await pool.query(
@@ -400,12 +493,27 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
       method: 'PATCH',
       cookie: organizerCookie,
       ip: accounts.organizer.ip,
-      body: appConfigPayload,
+      body: {
+        ...appConfigPayload,
+        expectedRevision: (await requestJson(
+          baseUrl,
+          `/api/organizer/events/${publishedEvent.slug}/application-config`,
+          { cookie: organizerCookie, ip: accounts.organizer.ip },
+        )).json.config.revision,
+      },
     },
   );
   assert.equal(updatedConfig.response.status, 200, `app config PATCH failed: ${updatedConfig.text}`);
   assert.deepEqual(updatedConfig.json.config.facultiesDepartments, appConfigPayload.facultiesDepartments);
   assert.deepEqual(updatedConfig.json.config.fieldConfig, appConfigPayload.fieldConfig);
+
+  // The forms preserve unsaved work on conflict and expose an explicit current-record action.
+  const eventEditorSrc = await readFile(new URL('../src/app/components/organizer-event-editor.tsx', import.meta.url), 'utf8');
+  const configEditorSrc = await readFile(new URL('../src/app/components/organizer-application-config-editor.tsx', import.meta.url), 'utf8');
+  assert.match(eventEditorSrc, /hasConflict/);
+  assert.match(eventEditorSrc, /Güncel kaydı yükle/);
+  assert.match(configEditorSrc, /Güncel ayarları yükle/);
+  assert.match(configEditorSrc, /response\.status === 409/);
 
   // Organizer HTML screens do NOT contain raw JSON textarea editors and DO contain structured sections.
   const editorPageRes = await fetch(`${baseUrl}/organizer/events/${testEvent.slug}`, {

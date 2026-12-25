@@ -77,12 +77,14 @@ export function OrganizerApplicationConfigEditor({ eventSlug, initialConfig }: P
   const router = useRouter();
   const baseId = useId();
   const [draft, setDraft] = useState<ApplicationConfigDraft>(() => buildConfigDraft(initialConfig));
+  const [revision, setRevision] = useState(initialConfig.revision);
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
     JSON.stringify(serializeApplicationConfigDraft(buildConfigDraft(initialConfig))),
   );
   const [fieldErrors, setFieldErrors] = useState<ValidationErrors>({});
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [hasConflict, setHasConflict] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Silme sonrası odak yönetimi
@@ -322,7 +324,7 @@ export function OrganizerApplicationConfigEditor({ eventSlug, initialConfig }: P
 
     setBusy(true);
     try {
-      const payload = serializeApplicationConfigDraft(draft);
+      const payload = { ...serializeApplicationConfigDraft(draft), expectedRevision: revision };
       const response = await fetch(
         `/api/events/${encodeURIComponent(eventSlug)}/application-config`,
         {
@@ -337,16 +339,50 @@ export function OrganizerApplicationConfigEditor({ eventSlug, initialConfig }: P
       };
       if (!response.ok || !result.config) {
         setErrorMessage(result.error?.message ?? 'Başvuru formu ayarları kaydedilemedi.');
+        setHasConflict(response.status === 409);
         return;
       }
       const nextDraft = buildConfigDraft(result.config);
       setDraft(nextDraft);
       setSavedSnapshot(JSON.stringify(serializeApplicationConfigDraft(nextDraft)));
+      setRevision(result.config.revision);
       setFieldErrors({});
+      setHasConflict(false);
       setStatusMessage('Fakülte, bölüm ve başvuru alanı ayarları kaydedildi.');
       router.refresh();
     } catch {
       setErrorMessage('Ayarlar kaydedilemedi. Yazdıkların korundu; lütfen tekrar dene.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadCurrentConfig() {
+    if (busy) return;
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      const response = await fetch(
+        `/api/organizer/events/${encodeURIComponent(eventSlug)}/application-config`,
+        { cache: 'no-store' },
+      );
+      const result = (await response.json()) as {
+        config?: EventApplicationConfig;
+        error?: { message?: string };
+      };
+      if (!response.ok || !result.config) {
+        setErrorMessage(result.error?.message ?? 'Güncel başvuru ayarları yüklenemedi.');
+        return;
+      }
+      const nextDraft = buildConfigDraft(result.config);
+      setDraft(nextDraft);
+      setSavedSnapshot(JSON.stringify(serializeApplicationConfigDraft(nextDraft)));
+      setRevision(result.config.revision);
+      setFieldErrors({});
+      setHasConflict(false);
+      setStatusMessage('Güncel başvuru ayarları yüklendi.');
+    } catch {
+      setErrorMessage('Güncel başvuru ayarları yüklenemedi. Yazdıkların korundu.');
     } finally {
       setBusy(false);
     }
@@ -367,6 +403,14 @@ export function OrganizerApplicationConfigEditor({ eventSlug, initialConfig }: P
           {draft.facultiesDepartments.length} / {APPLICATION_CONFIG_LIMITS.facultiesMax} fakülte
         </span>
       </div>
+      {hasConflict && (
+        <div className={styles.bannerError} role="alert">
+          <p>{errorMessage}</p>
+          <button className={styles.btnSecondary} type="button" onClick={loadCurrentConfig} disabled={busy}>
+            Güncel ayarları yükle
+          </button>
+        </div>
+      )}
 
       <form className={styles.stack} onSubmit={saveConfig} noValidate>
         {/* 1. Fakülte ve bölüm listesi */}
@@ -774,7 +818,7 @@ export function OrganizerApplicationConfigEditor({ eventSlug, initialConfig }: P
             {statusMessage && (
               <p className={styles.bannerSuccess} role="status">{statusMessage}</p>
             )}
-            {errorMessage && (
+            {errorMessage && !hasConflict && (
               <p className={styles.bannerError} role="alert">{errorMessage}</p>
             )}
           </div>
