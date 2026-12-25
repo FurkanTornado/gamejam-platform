@@ -1,4 +1,4 @@
-.panel { min-width: 0; }
+.panel { min-width: 0; overflow-wrap: anywhere; }
 .panel label { display: block; margin: .65rem 0; }
 .panel input:not([type="hidden"]), .panel textarea, .panel select {
   display: block;

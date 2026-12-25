@@ -55,11 +55,12 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
   slug:string;row:SelectionRow;settings:SelectionSettings;documents?:ApplicationDocumentMetadata[];onEvaluate:Submit;onDecision:Submit;
   onDocuments:()=>void;onGithub:()=>void;busy:boolean;draft?:{scores?:Record<string,string>;note?:string;reason?:string};
   onDraftChange:(patch:{scores?:Record<string,string>;note?:string;reason?:string})=>void;
-  message?:{notice?:string;error?:string};
+  message?:{notice?:string;error?:string;action?:'documents'|'github'|'evaluate'|'decide'};
 }) {
   const verificationBlocked=row.applicationStatus==='submitted' &&
     (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified');
   const scoringRequired=row.applicationStatus==='submitted' && !verificationBlocked;
+  const canAct=!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus);
   const [decision,setDecision]=useState('');
   const [decisionError,setDecisionError]=useState('');
   const allowedDecisions=new Set<string>(['rejected']);
@@ -69,6 +70,19 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
   }
   const selectedDecision=allowedDecisions.has(decision)?decision:'';
   useEffect(()=>{setDecision('');setDecisionError('');},[row.applicationStatus]);
+  const renderFeedback=(action:'documents'|'github'|'evaluate'|'decide')=>{
+    if(message?.action!==action) return null;
+    if(message.error) return <p className={styles.cardFeedback} role="alert">{message.error}</p>;
+    if(message.notice) return <p className={styles.cardFeedback} role="status">{message.notice}</p>;
+    return null;
+  };
+  const showFallbackFeedback=Boolean(
+    (message?.error || message?.notice) && (
+      !message?.action ||
+      (!canAct && (message.action==='evaluate' || message.action==='decide')) ||
+      (row.isOwn && message.action==='github')
+    ),
+  );
   return <article className={'management-panel '+styles.panel} data-selection-card={row.id}>
     <h3>{row.fullName} · #{row.id}</h3>
     <p>{row.category} · {row.classYear}. sınıf · {row.department} · {selectionLabel(row.applicationStatus)}</p>
@@ -79,13 +93,15 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
     {row.portfolioUrl && <p><a className="nav-link" href={row.portfolioUrl} target="_blank" rel="noreferrer">Portfolyo</a></p>}
     {row.githubUrl && <p><a className="nav-link" href={row.githubUrl} target="_blank" rel="noreferrer">GitHub bağlantısı</a></p>}
     <button type="button" onClick={onDocuments} disabled={busy}>Belgeleri göster</button>
+    {renderFeedback('documents')}
     {documents && (documents.length ? <ul>{documents.map(d=><li key={d.id}>{d.accessible ?
       <a className="nav-link" href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{selectionLabel(d.documentKind)}</a> : selectionLabel(d.documentKind)+' · '+selectionLabel(d.scanStatus)}</li>)}</ul> : <p>Belge yok.</p>)}
     {!row.isOwn && <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
+    {!row.isOwn && renderFeedback('github')}
     {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
-    {message?.error && <p className={styles.cardFeedback} role="alert">{message.error}</p>}
-    {message?.notice && <p className={styles.cardFeedback} role="status">{message.notice}</p>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}{scoringRequired && <p role="note">Kabul veya yedek kararı için önce adayı puanlayın. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
+    {showFallbackFeedback && message?.error && <p className={styles.cardFeedback} role="alert">{message.error}</p>}
+    {showFallbackFeedback && message?.notice && <p className={styles.cardFeedback} role="status">{message.notice}</p>}
+    {canAct && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}{scoringRequired && <p role="note">Kabul veya yedek kararı için önce adayı puanlayın. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
       {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any"
         value={draft?.scores?.[c.key] ?? (row.myScores[c.key] == null ? '' : String(row.myScores[c.key]))} required
@@ -93,8 +109,9 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
       <label>Özel not<textarea name="note" maxLength={2000} value={draft?.note ?? row.myNote}
         onChange={e=>onDraftChange({note:e.target.value})} /></label>
       <button className="hero-cta" data-selection-focus="evaluate" disabled={busy || verificationBlocked}>Puanı kaydet</button>
+      {renderFeedback('evaluate')}
     </form></>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={e=>{
+    {canAct && <form onSubmit={e=>{
       const domValue=String(new FormData(e.currentTarget).get('decision') ?? '');
       if(!selectedDecision || !allowedDecisions.has(domValue) || domValue!==selectedDecision) {
         e.preventDefault();
@@ -110,10 +127,11 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
         <option value="accepted" disabled={verificationBlocked||scoringRequired}>{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>
         {row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={verificationBlocked||scoringRequired}>Yedek</option>}
         <option value="rejected">Reddet</option></select></label>
-      {decisionError && <p className={styles.cardFeedback} role="alert">{decisionError}</p>}
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} value={draft?.reason ?? ''}
         onChange={e=>onDraftChange({reason:e.target.value})} /></label>
       <button className="hero-cta" data-selection-focus="decide" disabled={busy}>Kararı kaydet</button>
+      {decisionError && <p className={styles.cardFeedback} role="alert">{decisionError}</p>}
+      {renderFeedback('decide')}
     </form>}
   </article>;
 }

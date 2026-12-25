@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { Pool } from 'pg';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { istanbulDay } from '../src/lib/applications/istanbul-day.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -21,7 +23,8 @@ async function freePort() {
 // Load server services using the installed Next compiler, as in the document tests.
 function loadServices() {
   const require=createRequire(import.meta.url), Module=require('node:module');
-  const swc=require('next/dist/build/swc'), resolve=Module._resolveFilename, old=Module._extensions['.ts'];
+  const swc=require('next/dist/build/swc'), resolve=Module._resolveFilename,
+    oldTs=Module._extensions['.ts'], oldTsx=Module._extensions['.tsx'], oldCss=Module._extensions['.css'];
   try {
     Module._resolveFilename=function(spec,...args) {
       return resolve.call(this,spec.startsWith('@/')?join(root,'src',spec.slice(2)):spec,...args);
@@ -31,15 +34,116 @@ function loadServices() {
         jsc:{parser:{syntax:'typescript'},target:'es2022'},module:{type:'commonjs'}});
       module._compile(code,filename);
     };
+    Module._extensions['.tsx']=(module,filename)=>{
+      const {code}=swc.transformSync(readFileSync(filename,'utf8'),{
+        jsc:{parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}},target:'es2022'},module:{type:'commonjs'}});
+      module._compile(code,filename);
+    };
+    Module._extensions['.css']=(module)=>{
+      module.exports=new Proxy({},{get:(_,prop)=>String(prop)});
+    };
     return { selection:require(join(root,'src/lib/selection/selection-service.ts')),
+      selectionView:require(join(root,'src/app/components/selection-view.tsx')),
+      selectionPanel:require(join(root,'src/app/components/selection-panel.tsx')),
       github:require(join(root,'src/lib/selection/github-adapter.ts')),
       outbox:require(join(root,'src/lib/applications/outbox-service.ts')),
       pool:require(join(root,'src/lib/db/pool.ts')).getDatabasePool() };
   } finally {
     Module._resolveFilename=resolve;
-    if(old)Module._extensions['.ts']=old; else delete Module._extensions['.ts'];
+    if(oldTs)Module._extensions['.ts']=oldTs; else delete Module._extensions['.ts'];
+    if(oldTsx)Module._extensions['.tsx']=oldTsx; else delete Module._extensions['.tsx'];
+    if(oldCss)Module._extensions['.css']=oldCss; else delete Module._extensions['.css'];
   }
 }
+
+test('SelectionCard renders empty selected decision option and disables disallowed options',()=>{
+  const services=loadServices();
+  const { SelectionCard } = services.selectionView;
+  const settings={criteria:[{key:'general',label:'Genel',weight:1}],classPriority:0,rejectionPriority:0,responseDeadline:'2027-01-01T12:00:00.000Z'};
+  const baseRow={id:'1',fullName:'Synthetic Candidate',category:'Test',classYear:2,department:'Bilgisayar',
+    applicationStatus:'submitted',emailVerificationStatus:'verified',studentStatusVerification:'verified',
+    isOwn:false,total:null,weightedScore:null,classBonus:0,rejectionBonus:0,reviewerCount:0,
+    previousRejections:[],portfolioUrl:null,githubUrl:null,githubStatus:null,myScores:{},myNote:''};
+  const render=(row,message)=>renderToStaticMarkup(createElement(SelectionCard,{
+    slug:'synthetic-event',row,settings,busy:false,message,
+    onEvaluate:()=>{},onDecision:()=>{},onDocuments:()=>{},onGithub:()=>{},onDraftChange:()=>{},
+  }));
+  const parseOptions=(html)=>{
+    const match=html.match(/<select[^>]*name="decision"[^>]*>([\s\S]*?)<\/select>/);
+    assert.ok(match,'decision select must be rendered');
+    return [...match[1].matchAll(/<option([^>]*)>([\s\S]*?)<\/option>/g)].map(([,attrs,label])=>({
+      value:attrs.match(/value="([^"]*)"/)?.[1] ?? '',
+      selected:/\bselected(?:=""|\b)/.test(attrs),
+      disabled:/\bdisabled(?:=""|\b)/.test(attrs),
+      label,
+    }));
+  };
+  const cases=[
+    {
+      name:'submitted unverified',
+      row:{...baseRow,applicationStatus:'submitted',emailVerificationStatus:'unverified',studentStatusVerification:'unverified'},
+      expected:[
+        {value:'',selected:true,disabled:false,label:'Karar seçin'},
+        {value:'accepted',selected:false,disabled:true,label:'Kabul et'},
+        {value:'waitlisted',selected:false,disabled:true,label:'Yedek'},
+        {value:'rejected',selected:false,disabled:false,label:'Reddet'},
+      ],
+    },
+    {
+      name:'submitted verified unscored',
+      row:{...baseRow,applicationStatus:'submitted',emailVerificationStatus:'verified',studentStatusVerification:'verified'},
+      expected:[
+        {value:'',selected:true,disabled:false,label:'Karar seçin'},
+        {value:'accepted',selected:false,disabled:true,label:'Kabul et'},
+        {value:'waitlisted',selected:false,disabled:true,label:'Yedek'},
+        {value:'rejected',selected:false,disabled:false,label:'Reddet'},
+      ],
+    },
+    {
+      name:'under_review verified',
+      row:{...baseRow,applicationStatus:'under_review',total:80,weightedScore:80,reviewerCount:1},
+      expected:[
+        {value:'',selected:true,disabled:false,label:'Karar seçin'},
+        {value:'accepted',selected:false,disabled:false,label:'Kabul et'},
+        {value:'waitlisted',selected:false,disabled:false,label:'Yedek'},
+        {value:'rejected',selected:false,disabled:false,label:'Reddet'},
+      ],
+    },
+    {
+      name:'waitlisted verified',
+      row:{...baseRow,applicationStatus:'waitlisted',total:80,weightedScore:80,reviewerCount:1},
+      expected:[
+        {value:'',selected:true,disabled:false,label:'Karar seçin'},
+        {value:'accepted',selected:false,disabled:false,label:'Yedeği davet et'},
+        {value:'rejected',selected:false,disabled:false,label:'Reddet'},
+      ],
+    },
+  ];
+  for(const c of cases) {
+    assert.deepEqual(parseOptions(render(c.row)),c.expected,c.name);
+  }
+  const decisionMsgHtml=render(cases[2].row,{error:'Karar hatası',action:'decide'});
+  const btnPos=decisionMsgHtml.indexOf('Kararı kaydet');
+  const msgPos=decisionMsgHtml.indexOf('Karar hatası');
+  assert.ok(btnPos!==-1 && msgPos!==-1 && msgPos>decisionMsgHtml.indexOf('Puanı kaydet'),'decision error must appear in decision form, not above evaluation form');
+});
+
+test('SelectionPanel clears only submitted unchanged decision reason',()=>{
+  const services=loadServices();
+  const clear=services.selectionPanel.clearDecisionDraftReason;
+  assert.equal(typeof clear,'function','clearDecisionDraftReason helper must be exported');
+  const initial={
+    '1':{scores:{general:'80'},note:'Özel not',reason:'Eski gerekçe\nİkinci satır'},
+    '2':{scores:{general:'70'},note:'Diğer not',reason:'Diğer gerekçe'},
+  };
+  const cleared=clear(initial,'1','Eski gerekçe\nİkinci satır');
+  assert.equal(cleared['1'].reason,undefined);
+  assert.deepEqual(cleared['1'].scores,{general:'80'});
+  assert.equal(cleared['1'].note,'Özel not');
+  assert.deepEqual(cleared['2'],initial['2']);
+  const preserved=clear(initial,'1','Başka metin');
+  assert.equal(preserved['1'].reason,'Eski gerekçe\nİkinci satır');
+});
 
 test('Istanbul registration day changes at local midnight',async t=>{
   for(const [instant,expected] of [
@@ -290,16 +394,33 @@ test('G01 selection and participation enforce event boundaries and concurrency',
     assert.ok(!JSON.stringify(row.previousRejections).includes('rejection-future'));
     assert.ok(!JSON.stringify(row.previousRejections).includes('rejection-draft'));
   });
-  await t.test('selection text and date validation returns 400 for NUL and expanded years',async()=>{
+  await t.test('selection text and date validation returns 400 for NUL, lone surrogates, and expanded years',async()=>{
     const e=await event('invalid-inputs'), id=await application(e,a,'invalid-inputs');
     const status=await list(e,org,'?status=%00'); assert.equal(status.status,400);
     assert.equal((await list(e,org,'?category=%00')).status,400);
+    const principal={userId:org.id,accountStatus:'active',globalRoles:[],eventMemberships:[
+      {eventId:e.id,roleCode:'organizer',status:'active'}]};
+    for(const filterKey of ['status','category','department','verification','previousRejection','sort']) {
+      await assert.rejects(
+        ()=>services.selection.getSelection(principal,e.slug,{[filterKey]:'\ud800'}),
+        (err)=>err?.code==='VALIDATION_ERROR',
+        filterKey
+      );
+    }
     assert.equal((await action(e,org,{action:'evaluate',id,scores:{general:50},note:'bad\0note'})).status,400);
+    assert.equal((await action(e,org,{action:'evaluate',id,scores:{general:50},note:'bad\ud800note'})).status,400);
+    assert.equal((await action(e,org,{action:'evaluate',id,scores:{general:50},note:'bad\udc00note'})).status,400);
     assert.equal((await decide(e,id,'rejected','bad\0reason')).status,400);
+    assert.equal((await decide(e,id,'rejected','bad\ud800reason')).status,400);
     const settings=ok(await list(e)).settings;
     assert.equal((await action(e,org,{action:'settings',settings:{...settings,criteria:[{key:'general',label:'bad\0criterion',weight:1}]}})).status,400);
+    assert.equal((await action(e,org,{action:'settings',settings:{...settings,criteria:[{key:'general',label:'bad\ud800criterion',weight:1}]}})).status,400);
     assert.equal((await action(e,org,{action:'invite_next',category:'bad\0category'})).status,400);
+    assert.equal((await action(e,org,{action:'invite_next',category:'bad\ud800category'})).status,400);
     assert.equal((await action(e,org,{action:'settings',settings:{...settings,responseDeadline:'+200000-01-01T00:00:00.000Z'}})).status,400);
+    assert.equal((await action(e,org,{action:'settings',settings:{...settings,responseDeadline:'9999-12-31T23:59-12:00'}})).status,400);
+    assert.equal((await action(e,org,{action:'settings',settings:{...settings,responseDeadline:'1900-01-01T00:00+14:00'}})).status,400);
+    ok(await action(e,org,{action:'evaluate',id,scores:{general:55},note:'Valid emoji 😀 note'}));
   });
   await t.test('selection application identifiers remain scoped to their event',async()=>{
     const source=await event('boundary-source'), target=await event('boundary-target');

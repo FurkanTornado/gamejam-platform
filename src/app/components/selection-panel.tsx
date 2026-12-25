@@ -8,8 +8,19 @@ import { selectionLabel } from '@/lib/selection/selection-labels';
 import styles from './selection.module.css';
 type Result = { rows:SelectionRow[]; count:number; settings:SelectionSettings; criteriaLocked:boolean; categories:string[] };
 type Message = {id:string;applicationId:string;type:string;status:string;attempts:number};
-type CardDraft = {scores?:Record<string,string>;note?:string;reason?:string};
-type CardMessage = {notice?:string;error?:string};
+export type CardDraft = {scores?:Record<string,string>;note?:string;reason?:string};
+export type CardAction = 'documents' | 'github' | 'evaluate' | 'decide';
+export type CardMessage = {notice?:string;error?:string;action?:CardAction};
+export function clearDecisionDraftReason(
+  drafts: Record<string, CardDraft>,
+  cardId: string,
+  submittedReason: string,
+): Record<string, CardDraft> {
+  const current = drafts[cardId];
+  if (!current || current.reason !== submittedReason) return drafts;
+  const { reason: _removed, ...rest } = current;
+  return { ...drafts, [cardId]: rest };
+}
 export function SelectionPanel({slug}:{slug:string}) {
   const endpoint = '/api/organizer/events/'+encodeURIComponent(slug)+'/selection';
   const [result,setResult] = useState<Result>();
@@ -25,17 +36,27 @@ export function SelectionPanel({slug}:{slug:string}) {
   const [busy,setBusy] = useState(false);
   const [loading,setLoading] = useState(true);
   const [notice,setNotice] = useState('');
+  const [listNotice,setListNotice] = useState('');
   const [error,setError] = useState('');
   const requestLock = useRef(false);
   const pendingFocus = useRef<{cardId:string;action:string}|null>(null);
+  const lastCardNotice = useRef<{cardId:string;text:string}|null>(null);
+  const focusListNotice = useRef(false);
   useEffect(()=>{
-    if(busy || !pendingFocus.current) return;
+    if(busy) return;
+    if(focusListNotice.current) {
+      focusListNotice.current=false;
+      pendingFocus.current=null;
+      document.querySelector<HTMLElement>('[data-selection-list-notice]')?.focus();
+      return;
+    }
+    if(!pendingFocus.current) return;
     const {cardId,action}=pendingFocus.current;
     pendingFocus.current=null;
     const card=[...document.querySelectorAll<HTMLElement>('[data-selection-card]')]
       .find(item=>item.dataset.selectionCard===cardId);
     card?.querySelector<HTMLElement>('[data-selection-focus="'+action+'"]')?.focus();
-  },[busy,result]);
+  },[busy,result,listNotice]);
   useEffect(()=>{
     let active = true;
     setLoading(true);
@@ -46,6 +67,16 @@ export function SelectionPanel({slug}:{slug:string}) {
         const [r,m] = await Promise.all([a.json(),b.json()]);
         if (active) {
           setResult(r);setMessages(m.messages);
+          const pending=lastCardNotice.current;
+          if(pending) {
+            if(!r.rows.some((row:SelectionRow)=>row.id===pending.cardId)) {
+              setListNotice(pending.text);
+              focusListNotice.current=true;
+            } else {
+              setListNotice('');
+            }
+            lastCardNotice.current=null;
+          }
           const reset=resetAfterLoad.current;
           if(reset.settings) setSettingsVersion(n=>n+1);
           resetAfterLoad.current={};
@@ -56,25 +87,33 @@ export function SelectionPanel({slug}:{slug:string}) {
   const post = useCallback(async (body:unknown, url=endpoint, cardId?:string)=>{
     if(requestLock.current) return;
     requestLock.current=true;
-    const action=(body as {action?:string}).action;
+    const actionName=(body as {action?:string}).action;
+    const cardAction=(actionName==='github'||actionName==='evaluate'||actionName==='decide') ? actionName : undefined;
+    const submittedReason=actionName==='decide' && typeof (body as {reason?:unknown}).reason==='string'
+      ? (body as {reason:string}).reason : '';
     setBusy(true);
-    if(cardId) setCardMessages(old=>({...old,[cardId]:{}}));
+    if(cardId) { setCardMessages(old=>({...old,[cardId]:{}})); lastCardNotice.current=null; setListNotice(''); }
     else {setError('');setNotice('');}
     try {
       const response = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? 'İşlem başarısız.');
-      const action=body as {action?:string;id?:string};
-      if(action.action==='settings') resetAfterLoad.current={settings:true};
-      const notice=payload.status ? 'Kontrol sonucu: '+selectionLabel(payload.status) : 'İşlem kaydedildi.';
-      if(cardId) setCardMessages(old=>({...old,[cardId]:{notice}})); else setNotice(notice);
+      if(actionName==='settings') resetAfterLoad.current={settings:true};
+      if(actionName==='decide' && cardId) {
+        setDrafts(old=>clearDecisionDraftReason(old,cardId,submittedReason));
+      }
+      const msg=payload.status ? 'Kontrol sonucu: '+selectionLabel(payload.status) : 'İşlem kaydedildi.';
+      if(cardId) {
+        setCardMessages(old=>({...old,[cardId]:{notice:msg,action:cardAction}}));
+        lastCardNotice.current={cardId,text:'#'+cardId+' · '+msg};
+      } else setNotice(msg);
       setRevision(n=>n+1);
     } catch(e) {
-      const error=e instanceof Error ? e.message : 'Bağlantı hatası.';
-      if(cardId) setCardMessages(old=>({...old,[cardId]:{error}})); else setError(error);
+      const err=e instanceof Error ? e.message : 'Bağlantı hatası.';
+      if(cardId) setCardMessages(old=>({...old,[cardId]:{error:err,action:cardAction}})); else setError(err);
     }
     finally {
-      if(cardId && action) pendingFocus.current={cardId,action};
+      if(cardId && actionName) pendingFocus.current={cardId,action:actionName};
       setBusy(false);
       requestLock.current=false;
     }
@@ -95,6 +134,7 @@ export function SelectionPanel({slug}:{slug:string}) {
   }
   function filterSubmit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault(); const f=new FormData(e.currentTarget);
+    setListNotice('');
     setFilters(new URLSearchParams(Array.from(f.entries()).filter(([,v])=>String(v)!=='').map(([k,v])=>[k,String(v)])).toString());
     setPage(1);setRevision(n=>n+1);
   }
@@ -104,8 +144,8 @@ export function SelectionPanel({slug}:{slug:string}) {
       const r=await fetch(endpoint+'?documents='+id,{cache:'no-store'});
       if(!r.ok) throw new Error('Belgeler yüklenemedi.');
       const data=await r.json();setDocs(old=>({...old,[id]:data.documents}));
-      setCardMessages(old=>({...old,[id]:{notice:'Belgeler yüklendi.'}}));
-    } catch(e) { setCardMessages(old=>({...old,[id]:{error:e instanceof Error?e.message:'Bağlantı hatası.'}})); }
+      setCardMessages(old=>({...old,[id]:{notice:'Belgeler yüklendi.',action:'documents'}}));
+    } catch(e) { setCardMessages(old=>({...old,[id]:{error:e instanceof Error?e.message:'Bağlantı hatası.',action:'documents'}})); }
   }
   return <section className={'management-panel '+styles.panel}>
     <h1>Aday değerlendirme ve kabul</h1>
@@ -113,6 +153,7 @@ export function SelectionPanel({slug}:{slug:string}) {
     {result && <>
       <SelectionSettingsForm key={settingsVersion} settings={result.settings} onSubmit={settingsSubmit} busy={busy} criteriaLocked={result.criteriaLocked}/>
       <SelectionFiltersForm onSubmit={filterSubmit} categories={result.categories}/>
+      {listNotice && <p className={styles.cardFeedback} role="status" tabIndex={-1} data-selection-list-notice>{listNotice}</p>}
       {!loading && result.rows.length===0 && <p>Başvuru bulunamadı.</p>}
       {result.rows.map(row=><SelectionCard key={row.id} slug={slug} row={row} settings={result.settings}
         documents={docs[row.id]} busy={busy} onDocuments={()=>void documents(row.id)}
@@ -124,10 +165,11 @@ export function SelectionPanel({slug}:{slug:string}) {
         onDecision={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
           const decision=String(f.get('decision') ?? '');
           if(decision!=='accepted' && decision!=='waitlisted' && decision!=='rejected') {
-            setCardMessages(old=>({...old,[row.id]:{error:'Lütfen önce bir karar seçin.'}}));
+            setCardMessages(old=>({...old,[row.id]:{error:'Lütfen önce bir karar seçin.',action:'decide'}}));
             return;
           }
-          void post({action:'decide',id:row.id,decision,reason:f.get('reason')},endpoint,row.id);}} />)}
+          const reason=drafts[row.id]?.reason ?? '';
+          void post({action:'decide',id:row.id,decision,reason},endpoint,row.id);}} />)}
       <button disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>Önceki</button>
       <span> Sayfa {page} </span>
       <button disabled={page*20>=result.count||loading} onClick={()=>setPage(p=>p+1)}>Sonraki</button>

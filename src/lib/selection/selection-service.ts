@@ -29,9 +29,13 @@ function bounded(value: unknown, max: number, label: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) invalid(label + ' geçersiz.');
   return value;
 }
+const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+function hasInvalidText(value: string): boolean {
+  return value.includes('\0') || loneSurrogate.test(value);
+}
 function text(value: unknown, max: number): string {
   if (value == null) return '';
-  if (typeof value !== 'string' || value.length > max || value.includes('\0')) invalid('Metin geçersiz.');
+  if (typeof value !== 'string' || value.length > max || hasInvalidText(value)) invalid('Metin geçersiz.');
   return value.trim();
 }
 function validateSettings(raw: unknown): SelectionSettings {
@@ -47,12 +51,20 @@ function validateSettings(raw: unknown): SelectionSettings {
   });
   if (!criteria.some(c => c.weight > 0)) invalid('En az bir ölçütün ağırlığı pozitif olmalıdır.');
   const deadline = b.responseDeadline == null || b.responseDeadline === '' ? null : text(b.responseDeadline, 64);
-  if (deadline && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.test(deadline) ||
-    Number(deadline.slice(0,4)) < 1900 || Number(deadline.slice(0,4)) > 9999 || !Number.isFinite(Date.parse(deadline))))
-    invalid('Son yanıt tarihi YYYY-MM-DD biçiminde ve geçerli bir yıl içermelidir.');
+  let responseDeadline: string | null = null;
+  if (deadline) {
+    const parsed = Date.parse(deadline);
+    const iso = Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
+    const utcYear = /^\d{4}-\d{2}-\d{2}T/.test(iso) ? Number(iso.slice(0, 4)) : NaN;
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.test(deadline) ||
+      Number(deadline.slice(0, 4)) < 1900 || Number(deadline.slice(0, 4)) > 9999 ||
+      !Number.isFinite(utcYear) || utcYear < 1900 || utcYear > 9999)
+      invalid('Son yanıt tarihi YYYY-MM-DD biçiminde ve geçerli bir yıl içermelidir.');
+    responseDeadline = iso;
+  }
   return { criteria, classPriority: bounded(b.classPriority ?? 0, 100, 'Sınıf önceliği'),
     rejectionPriority: bounded(b.rejectionPriority ?? 0, 100, 'Ret önceliği'),
-    responseDeadline: deadline ? new Date(deadline).toISOString() : null };
+    responseDeadline };
 }
 async function transaction<T>(eventId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await getDatabasePool().connect();
@@ -89,7 +101,7 @@ async function audit(client: PoolClient, principal: AuthenticatedPrincipal, even
 export async function getSelection(principal: AuthenticatedPrincipal, slug: string, filters: SelectionFilters = {}) {
   const event = await authorized(principal, slug);
   for (const value of [filters.status, filters.category, filters.department, filters.verification, filters.previousRejection, filters.sort])
-    if (value?.includes('\0')) invalid('Filtre geçersiz.');
+    if (value && hasInvalidText(value)) invalid('Filtre geçersiz.');
   if (filters.classYear && !/^[0-6]$/.test(filters.classYear)) invalid('Sınıf filtresi geçersiz.');
   return transaction(event.id, async client => {
     const settings = await getSelectionSettings(event.id, client);
