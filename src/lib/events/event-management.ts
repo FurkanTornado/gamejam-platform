@@ -1,6 +1,7 @@
 import { authorizeEventAction } from '@/lib/auth/authorization-service';
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
+import { isContentRevision } from '@/lib/concurrency/content-revision';
 import {
   DEFAULT_EVENT_SETTINGS,
   DEFAULT_EVENT_THEME,
@@ -322,6 +323,9 @@ export async function updateOrganizerEvent(
   const input = parseDraft(payload);
   input.slug = event.slug;
   const inputObject = asObject(payload, 'Etkinlik');
+  if (!isContentRevision(inputObject.expectedRevision)) {
+    throw new AppError('VALIDATION_ERROR', 'Etkinlik kaydı için geçerli bir başlangıç bilgisi gereklidir. Sayfayı yenileyip yeniden dene.');
+  }
   const statusValue = inputObject.status ?? event.status;
   if (!['draft', 'published', 'archived'].includes(String(statusValue))) {
     throw new AppError('VALIDATION_ERROR', 'Etkinlik durumu geçersiz.');
@@ -329,7 +333,14 @@ export async function updateOrganizerEvent(
   const status = statusValue as EventStatus;
   assertTransition(event.status as EventStatus, status);
   try {
-    return await updateManagedEvent(slug, input, principal.userId, status, 'event:update_settings');
+    return await updateManagedEvent(
+      slug,
+      input,
+      principal.userId,
+      status,
+      'event:update_settings',
+      inputObject.expectedRevision,
+    );
   } catch (error) {
     if (error instanceof AppError) throw error;
     throw mapDatabaseError(error, 'Etkinlik ayarları kaydedilemedi.');

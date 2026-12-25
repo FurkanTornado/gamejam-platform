@@ -31,12 +31,6 @@
   color: var(--ev-muted, var(--text-muted));
 }
 
-.caption {
-  margin: 8px 0 0;
-  font-size: 0.82rem;
-  color: var(--ev-muted, var(--text-muted));
-}
-
 .doneMessage {
   margin: 0;
   padding: 10px 14px;

@@ -189,15 +189,39 @@ test('organizer application config drives persisted synthetic application fields
     },
   };
 
-  const update = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+  const currentConfig = await requestJson(
+    baseUrl,
+    `/api/organizer/events/${event.slug}/application-config`,
+    { cookie: organizerCookie, ip: accounts.organizer.ip },
+  );
+  assert.equal(currentConfig.response.status, 200, `organizer config read failed: ${currentConfig.text}`);
+  assert.match(currentConfig.json.config.revision, /^[a-f0-9]{64}$/);
+
+  const missingRevision = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
     method: 'PATCH',
     cookie: organizerCookie,
     ip: accounts.organizer.ip,
     body: configInput,
   });
+  assert.equal(missingRevision.response.status, 400, 'config PATCH without the loaded revision must be rejected');
+
+  const update = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...configInput, expectedRevision: currentConfig.json.config.revision },
+  });
   assert.equal(update.response.status, 200, `organizer config update failed: ${update.text}`);
   assert.deepEqual(update.json.config.facultiesDepartments, configInput.facultiesDepartments);
   assert.deepEqual(update.json.config.fieldConfig, configInput.fieldConfig);
+
+  const repeatedUpdate = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+    method: 'PATCH',
+    cookie: organizerCookie,
+    ip: accounts.organizer.ip,
+    body: { ...configInput, expectedRevision: update.json.config.revision },
+  });
+  assert.equal(repeatedUpdate.response.status, 200, `second config save with the returned revision failed: ${repeatedUpdate.text}`);
 
   const publicConfig = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`);
   assert.equal(publicConfig.response.status, 200, `public config read failed: ${publicConfig.text}`);
@@ -253,4 +277,40 @@ test('organizer application config drives persisted synthetic application fields
   assert.equal(savedApplication.githubUrl, applicationInput.githubUrl);
   assert.equal(savedApplication.experienceSummary, applicationInput.experienceSummary);
   assert.deepEqual(savedApplication.customAnswers, applicationInput.customAnswers);
+
+  const raceBaseline = await requestJson(
+    baseUrl,
+    `/api/organizer/events/${event.slug}/application-config`,
+    { cookie: organizerCookie, ip: accounts.organizer.ip },
+  );
+  assert.equal(raceBaseline.response.status, 200);
+  const racePayload = (faculty) => ({
+    ...configInput,
+    facultiesDepartments: [{ faculty, departments: ['Sentetik Bölüm'] }],
+    expectedRevision: raceBaseline.json.config.revision,
+  });
+  const concurrentResults = await Promise.all([
+    requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+      method: 'PATCH', cookie: organizerCookie, ip: accounts.organizer.ip,
+      body: racePayload('Eşzamanlı Fakülte A'),
+    }),
+    requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+      method: 'PATCH', cookie: organizerCookie, ip: accounts.organizer.ip,
+      body: racePayload('Eşzamanlı Fakülte B'),
+    }),
+  ]);
+  assert.deepEqual(concurrentResults.map(({ response }) => response.status).sort(), [200, 409]);
+  const winner = concurrentResults.find(({ response }) => response.status === 200);
+  assert.ok(winner?.json?.config?.facultiesDepartments[0].faculty.startsWith('Eşzamanlı Fakülte '));
+  const persistedAfterRace = await requestJson(
+    baseUrl,
+    `/api/organizer/events/${event.slug}/application-config`,
+    { cookie: organizerCookie, ip: accounts.organizer.ip },
+  );
+  assert.equal(persistedAfterRace.json.config.facultiesDepartments[0].faculty, winner.json.config.facultiesDepartments[0].faculty);
+  const staleAfterRace = await requestJson(baseUrl, `/api/events/${event.slug}/application-config`, {
+    method: 'PATCH', cookie: organizerCookie, ip: accounts.organizer.ip,
+    body: { ...configInput, expectedRevision: raceBaseline.json.config.revision },
+  });
+  assert.equal(staleAfterRace.response.status, 409);
 });

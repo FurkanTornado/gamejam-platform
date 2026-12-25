@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { getDatabasePool } from '@/lib/db/pool';
+import { createContentRevision } from '@/lib/concurrency/content-revision';
+import { AppError } from '@/lib/errors/app-error';
 import {
   DEFAULT_APPLICATION_FIELD_CONFIG,
   DEFAULT_FACULTIES_DEPARTMENTS,
@@ -131,15 +133,18 @@ export async function findEventApplicationConfigByEventId(
     [eventId],
   );
 
-  if (result.rows[0]) {
-    return result.rows[0];
-  }
-
-  return {
+  const config = result.rows[0] ?? {
     eventId,
     facultiesDepartments: DEFAULT_FACULTIES_DEPARTMENTS,
     fieldConfig: DEFAULT_APPLICATION_FIELD_CONFIG,
     updatedAt: null,
+  };
+  return {
+    ...config,
+    revision: createContentRevision({
+      facultiesDepartments: config.facultiesDepartments,
+      fieldConfig: config.fieldConfig,
+    }),
   };
 }
 
@@ -148,36 +153,63 @@ export async function upsertEventApplicationConfig(
   facultiesDepartments: FacultyDepartmentGroup[],
   fieldConfig: ApplicationFieldConfig,
   updatedBy: string,
-  db?: Queryable,
+  expectedRevision: string,
 ): Promise<EventApplicationConfig> {
-  const result = await resolveDb(db).query<{
-    eventId: string;
-    facultiesDepartments: FacultyDepartmentGroup[];
-    fieldConfig: ApplicationFieldConfig;
-    updatedAt: string;
-  }>(
-    `INSERT INTO event_application_configs (
-       event_id,
-       faculties_departments,
-       field_config,
-       updated_by,
-       updated_at
-     )
-     VALUES ($1::bigint, $2::jsonb, $3::jsonb, $4, CURRENT_TIMESTAMP)
-     ON CONFLICT (event_id) DO UPDATE SET
-       faculties_departments = EXCLUDED.faculties_departments,
-       field_config = EXCLUDED.field_config,
-       updated_by = EXCLUDED.updated_by,
-       updated_at = CURRENT_TIMESTAMP
-     RETURNING
-       event_id::text AS "eventId",
-       faculties_departments AS "facultiesDepartments",
-       field_config AS "fieldConfig",
-       updated_at::text AS "updatedAt"`,
-    [eventId, JSON.stringify(facultiesDepartments), JSON.stringify(fieldConfig), updatedBy],
-  );
+  const client = await getDatabasePool().connect();
+  try {
+    await client.query('BEGIN');
+    const eventResult = await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [eventId]);
+    if (!eventResult.rows[0]) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
 
-  return result.rows[0];
+    const current = await findEventApplicationConfigByEventId(eventId, client);
+    if (current.revision !== expectedRevision) {
+      throw new AppError(
+        'CONFLICT',
+        'Başvuru ayarları başka bir sekmede veya organizatör tarafından değiştirildi. Yazdıkların korundu; güncel ayarları yükleyip yeniden düzenleyebilirsin.',
+      );
+    }
+
+    const result = await client.query<{
+      eventId: string;
+      facultiesDepartments: FacultyDepartmentGroup[];
+      fieldConfig: ApplicationFieldConfig;
+      updatedAt: string;
+    }>(
+      `INSERT INTO event_application_configs (
+         event_id,
+         faculties_departments,
+         field_config,
+         updated_by,
+         updated_at
+       )
+       VALUES ($1::bigint, $2::jsonb, $3::jsonb, $4, CURRENT_TIMESTAMP)
+       ON CONFLICT (event_id) DO UPDATE SET
+         faculties_departments = EXCLUDED.faculties_departments,
+         field_config = EXCLUDED.field_config,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = CURRENT_TIMESTAMP
+       RETURNING
+         event_id::text AS "eventId",
+         faculties_departments AS "facultiesDepartments",
+         field_config AS "fieldConfig",
+         updated_at::text AS "updatedAt"`,
+      [eventId, JSON.stringify(facultiesDepartments), JSON.stringify(fieldConfig), updatedBy],
+    );
+    await client.query('COMMIT');
+    const saved = result.rows[0];
+    return {
+      ...saved,
+      revision: createContentRevision({
+        facultiesDepartments: saved.facultiesDepartments,
+        fieldConfig: saved.fieldConfig,
+      }),
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 const APPLICATION_SELECT_COLUMNS = `

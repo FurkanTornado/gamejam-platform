@@ -1,4 +1,5 @@
 import { getDatabasePool } from '@/lib/db/pool';
+import { createContentRevision } from '@/lib/concurrency/content-revision';
 import type { EventSettings, EventStatus, EventTheme, GameJamEvent } from '@/lib/events/event';
 
 type EventRow = {
@@ -41,7 +42,26 @@ JOIN event_theme_versions AS theme
  AND theme.event_id = event.id`;
 
 function mapEvent(row: EventRow): GameJamEvent {
-  return { ...row, settings: row.settings, theme: row.theme };
+  return {
+    ...row,
+    settings: row.settings,
+    theme: row.theme,
+    revision: createContentRevision({
+      slug: row.slug,
+      name: row.name,
+      year: row.year,
+      description: row.description,
+      eventDate: row.eventDate,
+      status: row.status,
+      location: row.location,
+      contactEmail: row.contactEmail,
+      rules: row.rules,
+      registrationOpenDate: row.registrationOpenDate,
+      registrationCloseDate: row.registrationCloseDate,
+      settings: row.settings,
+      theme: row.theme,
+    }),
+  };
 }
 
 export async function findEventsByStatus(

@@ -1,0 +1,1193 @@
+/* ==========================================================================
+   Organizatör Ekranları — Ortak İş Arayüzü Stilleri
+   globals.css değişkenlerini kullanır; açık ve koyu temada sade, okunaklı,
+   hızlı iş ekranı görünümü sağlar.
+   ========================================================================== */
+
+.pageMain {
+  min-height: calc(100vh - var(--nav-height));
+  padding-block: clamp(24px, 3.6vw, 40px) var(--space-7);
+}
+
+.pageMain:focus {
+  outline: none;
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pageHeaderText {
+  min-width: 0;
+  max-width: 68ch;
+}
+
+.kicker {
+  margin: 0 0 6px;
+  color: var(--accent-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.pageTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.7rem, 3.2vw, 2.35rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.pageLead {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 0.96rem;
+  line-height: 1.6;
+}
+
+.headerMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Paneller */
+.panel {
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-subtle);
+  min-width: 0;
+}
+
+.panelHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.panelTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.panelDescription {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+  max-width: 66ch;
+}
+
+.countPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-band);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Durum rozetleri */
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.statusPublished,
+.statusVerified,
+.statusClean {
+  color: var(--status-live-fg);
+  background: var(--status-live-bg);
+}
+
+.statusDraft,
+.statusPending {
+  color: var(--status-draft-fg);
+  background: var(--status-draft-bg);
+}
+
+.statusArchived,
+.statusNeutral {
+  color: var(--status-archive-fg);
+  background: var(--status-archive-bg);
+}
+
+.statusRejected,
+.statusError {
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+}
+
+/* Giriş ekranı */
+.signInWrap {
+  max-width: 480px;
+  margin: clamp(24px, 6vh, 64px) auto;
+}
+
+.signInPanel {
+  padding: clamp(22px, 3.5vw, 32px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+
+.signInForm {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.signInSubmit {
+  width: 100%;
+  justify-content: center;
+}
+
+/* Form temel elemanları */
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 18px;
+}
+
+.fieldGridThree {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.fieldWide {
+  grid-column: 1 / -1;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+
+.fieldLabel {
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.optionalHint {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-size: 0.82rem;
+}
+
+.fieldHelp {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.fieldError {
+  margin: 0;
+  color: var(--danger-fg);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 0.94rem;
+  line-height: 1.45;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.input:hover:not(:disabled):not([readonly]),
+.textarea:hover:not(:disabled):not([readonly]),
+.select:hover:not(:disabled) {
+  border-color: var(--text-subtle);
+}
+
+.input:focus-visible,
+.textarea:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--focus-ring);
+}
+
+.input[aria-invalid="true"],
+.textarea[aria-invalid="true"],
+.select[aria-invalid="true"] {
+  border-color: var(--danger-fg);
+}
+
+.input[readonly] {
+  background: var(--surface-band);
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.input:disabled,
+.textarea:disabled,
+.select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.monoInput {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.colorInput {
+  width: 48px;
+  height: 42px;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.colorHex {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+/* Düğmeler */
+.btnPrimary,
+.btnSecondary,
+.btnDanger,
+.btnSmall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.btnPrimary {
+  min-height: 42px;
+  padding: 9px 18px;
+  border: 1px solid transparent;
+  background: var(--accent-primary);
+  color: var(--accent-ink);
+  font-size: 0.92rem;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btnSecondary {
+  min-height: 42px;
+  padding: 9px 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+
+.btnSecondary:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--text-subtle);
+}
+
+.btnDanger {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--danger-fg);
+  font-size: 0.84rem;
+}
+
+.btnDanger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger-fg);
+}
+
+.btnSmall {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+}
+
+.btnSmall:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--text-subtle);
+}
+
+.btnPrimary:disabled,
+.btnSecondary:disabled,
+.btnDanger:disabled,
+.btnSmall:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Mesaj kutuları */
+.bannerError,
+.bannerSuccess,
+.bannerDirty,
+.bannerClean {
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.bannerError {
+  border: 1px solid var(--danger-fg);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.bannerSuccess {
+  border: 1px solid var(--status-live-fg);
+  background: var(--status-live-bg);
+  color: var(--status-live-fg);
+}
+
+.bannerDirty {
+  border: 1px solid var(--status-draft-fg);
+  background: var(--status-draft-bg);
+  color: var(--status-draft-fg);
+  font-weight: 600;
+}
+
+.bannerClean {
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-band);
+  color: var(--text-muted);
+}
+
+.errorSummaryList {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.errorSummaryLink {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+}
+
+/* Etkinlik listesi */
+.dashboardStack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.eventList {
+  display: grid;
+  gap: 12px;
+}
+
+.eventRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  min-width: 0;
+}
+
+.eventRowInfo {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.eventRowMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.eventRowTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.eventRowActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.emptyState {
+  padding: 24px 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  display: grid;
+  gap: 6px;
+}
+
+.emptyStateTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.emptyStateText {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+  max-width: 60ch;
+}
+
+.formActionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* Etkinlik düzenleyici yerleşimi */
+.editorLayout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.jumpNav {
+  position: sticky;
+  top: calc(var(--nav-height) + 18px);
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.jumpNavHeading {
+  margin: 0 0 6px;
+  padding: 0 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-subtle);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.jumpLink {
+  display: block;
+  padding: 7px 10px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: 0.89rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.jumpLink:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.editorMain {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.editorForm {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.editorSection {
+  scroll-margin-top: calc(var(--nav-height) + 20px);
+  padding: clamp(18px, 3vw, 26px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-subtle);
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.sectionHeader {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sectionLead {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.89rem;
+  line-height: 1.5;
+  max-width: 66ch;
+}
+
+/* Tekrarlanabilir liste düzenleyici */
+.listGroup {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.listGroupHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.listGroupTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.listItems {
+  display: grid;
+  gap: 12px;
+}
+
+.itemCard {
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.itemCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.itemCardTitle {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.itemActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.listDivider {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: 4px 0;
+}
+
+/* Onay kutuları */
+.checkboxGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.checkboxLabel input[type="checkbox"] {
+  margin-top: 3px;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.checkboxLabelDisabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Görünüm küçük renk ön izlemesi */
+.themeSwatchRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+}
+
+.swatchChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.swatchBox {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+/* Her zaman ulaşılabilir kaydet çubuğu */
+.stickySaveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  padding: 14px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+
+.saveBarStatus {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.saveBarIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.saveBarIndicatorDirty {
+  color: var(--status-draft-fg);
+}
+
+.statusDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--status-live-fg);
+  flex-shrink: 0;
+}
+
+.statusDotDirty {
+  background: var(--status-draft-fg);
+}
+
+.saveBarActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Başvurular paneli */
+.subToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+}
+
+.subToolbarLinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.subToolbarLink {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.subToolbarLink:hover {
+  color: var(--accent-primary);
+}
+
+.subToolbarControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.subToolbarSignOut :global(.sign-out-control) {
+  align-items: flex-end;
+}
+
+.subToolbarSignOut :global(.sign-out-button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.subToolbarSignOut :global(.sign-out-button:hover) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.applicationList {
+  display: grid;
+  gap: 16px;
+}
+
+.applicationCard {
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.applicationHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.applicationTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.applicationSubtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+
+.metaItem {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.metaItem dt {
+  color: var(--text-subtle);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.metaItem dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.docSection {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  display: grid;
+  gap: 8px;
+}
+
+.docSectionTitle {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.docList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.docRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.docRow:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.docInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.docFilename {
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+
+.docDownloadLink {
+  color: var(--accent-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.noteBox {
+  padding: 10px 12px;
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.reviewActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Fakülte / bölüm ve alan ayarları */
+.facultyCard {
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.departmentList {
+  display: grid;
+  gap: 8px;
+}
+
+.departmentRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.departmentRow .field {
+  flex: 1 1 auto;
+}
+
+.departmentRemoveBtn {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.presetFieldTable {
+  display: grid;
+  gap: 10px;
+}
+
+.presetFieldRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-canvas);
+}
+
+.presetFieldName {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.presetFieldToggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.inlineToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.inlineToggle input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent-primary);
+}
+
+.inlineToggleDisabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Duyarlı düzenler */
+@media (max-width: 1024px) {
+  .editorLayout {
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
+  }
+
+  .jumpNav {
+    position: sticky;
+    top: var(--nav-height);
+    z-index: 20;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-canvas);
+  }
+
+  .jumpNavHeading {
+    display: none;
+  }
+
+  .jumpLink {
+    flex-shrink: 0;
+    padding: 6px 11px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-card);
+  }
+}
+
+@media (max-width: 720px) {
+  .fieldGrid,
+  .fieldGridThree {
+    grid-template-columns: 1fr;
+  }
+
+  .fieldWide {
+    grid-column: auto;
+  }
+
+  .eventRow {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .eventRowActions {
+    width: 100%;
+  }
+
+  .stickySaveBar {
+    padding: 12px 14px;
+  }
+
+  .saveBarActions {
+    width: 100%;
+  }
+
+  .saveBarActions .btnPrimary {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .btnPrimary,
+  .btnSecondary,
+  .btnDanger,
+  .btnSmall {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .departmentRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .departmentRemoveBtn {
+    align-self: flex-end;
+    margin-top: 0;
+  }
+
+  .reviewActions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

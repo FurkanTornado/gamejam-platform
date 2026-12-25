@@ -120,6 +120,7 @@ export type EventApplicationConfig = {
   facultiesDepartments: FacultyDepartmentGroup[];
   fieldConfig: ApplicationFieldConfig;
   updatedAt: string | null;
+  revision: string;
 };
 
 export const DEFAULT_FACULTIES_DEPARTMENTS: FacultyDepartmentGroup[] = [
