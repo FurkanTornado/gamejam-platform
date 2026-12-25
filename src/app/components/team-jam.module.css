@@ -166,7 +166,14 @@
   max-width: 360px;
 }
 .compact {
-  max-width: 240px;
+  width: min(100%, 280px);
+  max-width: 280px;
+}
+.panel input[type="color"] {
+  height: 48px;
+  min-height: 48px;
+  padding: 5px;
+  cursor: pointer;
 }
 .cards {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));

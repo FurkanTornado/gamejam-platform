@@ -17,7 +17,7 @@ export default async function Page({
     principal = await getAuthenticatedPrincipal(await headers());
   if (!principal)
     return (
-      <main className="site-shell">
+      <main id="icerik" tabIndex={-1} className="site-shell">
         <section className="management-panel sign-in-panel">
           <h1>Etkinlik desteğine giriş</h1>
           <OrganizerSignInForm mode="applicant" eventSlug={slug} section="support" />
@@ -27,7 +27,7 @@ export default async function Page({
   try {
     const support = await getSupportTickets(principal, slug);
     return (
-      <main className="site-shell">
+      <main id="icerik" tabIndex={-1} className="site-shell">
         <EventSectionNav slug={slug} eventId={support.eventId} principal={principal} current="support" showApply={false} />
         <nav
           className="editor-links"
@@ -46,6 +46,7 @@ export default async function Page({
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") notFound();
+    if (error instanceof AppError && error.code === "FORBIDDEN") return <main id="icerik" tabIndex={-1} className="site-shell"><h1>Bu bölüm size açık değil</h1><Link href={`/events/${slug}`}>Etkinliğe dön</Link></main>;
     throw error;
   }
 }

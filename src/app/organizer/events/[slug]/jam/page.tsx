@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getAuthenticatedPrincipal } from "@/lib/auth/session-service";
 import { getJamMonitor } from "@/lib/jam/jam-service";
 import { getSupportTickets } from "@/lib/jam/support-service";
@@ -20,12 +20,15 @@ export default async function Page({
     principal = await getAuthenticatedPrincipal(await headers());
   if (!principal)
     return (
-      <main className="site-shell">
+      <>
+      <OrganizerHeader authenticated={false} />
+      <main id="icerik" tabIndex={-1} className="site-shell">
         <section className="management-panel sign-in-panel">
           <h1>Organizatör girişi</h1>
           <OrganizerSignInForm />
         </section>
       </main>
+      </>
     );
   try {
     const [data, support] = await Promise.all([
@@ -35,7 +38,7 @@ export default async function Page({
     return (
       <>
       <OrganizerHeader authenticated event={{ slug }} />
-      <main className="site-shell">
+      <main id="icerik" tabIndex={-1} className="site-shell">
         <JamManagementPanel slug={slug} initial={data} />
         <SupportManagementPanel slug={slug} initial={support} />
       </main>
@@ -43,6 +46,7 @@ export default async function Page({
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") notFound();
+    if (error instanceof AppError && error.code === "FORBIDDEN") redirect("/organizer/events");
     throw error;
   }
 }

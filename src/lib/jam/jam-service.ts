@@ -218,8 +218,9 @@ export async function updateJamSettings(
       );
     if (
       started &&
-      ((currentEnd !== null && newEnd !== currentEnd) ||
-        (currentEnd === null && newEnd !== null && newEnd <= Date.now()))
+      (current?.startsAt !== input.startsAt ||
+        (currentEnd !== null && newEnd !== currentEnd) ||
+        (currentEnd === null && newEnd !== null && newEnd <= Date.parse(String(current?.serverNow ?? ""))))
     )
       throw new AppError(
         "CONFLICT",
