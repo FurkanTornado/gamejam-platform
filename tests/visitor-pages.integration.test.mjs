@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -10,12 +11,33 @@ config({ path: '.env.local' });
 
 const rootDirectory = fileURLToPath(new URL('../', import.meta.url));
 const nextExecutable = fileURLToPath(new URL('../node_modules/next/dist/bin/next', import.meta.url));
+const countdownSourceUrl = new URL('../src/app/components/event-countdown.tsx', import.meta.url);
 const draftName = 'Yerel Game Jam 2027 Taslağı';
 const publishedName = 'Yerel Game Jam 2026';
 const archivedName = 'Yerel Game Jam 2025 Arşivi';
 const publishedSlug = 'yerel-game-jam-yayinlandi';
 const draftSlug = 'yerel-game-jam-taslak';
 const archivedSlug = 'yerel-game-jam-arsiv';
+
+function relativeLuminance(hex) {
+  const raw = hex.replace('#', '');
+  const channels = [0, 2, 4].map((offset) => {
+    const v = Number.parseInt(raw.slice(offset, offset + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(fg, bg) {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function readCssVar(html, varName) {
+  const match = html.match(new RegExp(`${varName}:\\s*(#[0-9a-fA-F]{6})`));
+  return match ? match[1] : null;
+}
 
 async function reservePort() {
   const server = createServer();
@@ -61,6 +83,11 @@ test('visitor routes show published events and keep drafts and archives in their
     const visitorResponse = await fetch(baseUrl);
     const visitorPage = await visitorResponse.text();
     assert.equal(visitorResponse.status, 200);
+    assert.match(visitorPage, /<html lang="tr"/);
+    assert.match(visitorPage, /gj-color-mode/);
+    assert.match(visitorPage, /prefers-color-scheme: dark/);
+    assert.match(visitorPage, /href="#icerik"/);
+    assert.doesNotMatch(visitorPage, /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i);
     assert.match(visitorPage, new RegExp(publishedName));
     assert.match(visitorPage, new RegExp(`href="/events/${publishedSlug}"`));
     assert.doesNotMatch(visitorPage, new RegExp(draftName));
@@ -81,6 +108,24 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(publishedDetail, /17 Ekim 2026/);
     assert.match(publishedDetail, /Katılımcıların kısa sürede özgün oyunlar geliştirdiği sentetik bir etkinlik\./);
     assert.match(publishedDetail, /YAYINDA/);
+    assert.match(publishedDetail, new RegExp(`data-event-slug="${publishedSlug}"`));
+    assert.doesNotMatch(publishedDetail, /Etkinlik aşamaları|Destekçiler|Sık sorulan sorular/);
+
+    // Verify dual-mode event theme contrast stays >= 4.5:1.
+    for (const mode of ['light', 'dark']) {
+      const bg = readCssVar(publishedDetail, `--ev-${mode}-bg`);
+      const surface = readCssVar(publishedDetail, `--ev-${mode}-surface`);
+      const text = readCssVar(publishedDetail, `--ev-${mode}-text`);
+      const muted = readCssVar(publishedDetail, `--ev-${mode}-muted`);
+      const accent = readCssVar(publishedDetail, `--ev-${mode}-accent`);
+      const accentInk = readCssVar(publishedDetail, `--ev-${mode}-accent-ink`);
+      assert.ok(bg && surface && text && muted && accent && accentInk, `missing ${mode} theme vars`);
+      assert.ok(contrastRatio(text, bg) >= 4.5, `${mode} text/bg contrast < 4.5`);
+      assert.ok(contrastRatio(text, surface) >= 4.5, `${mode} text/surface contrast < 4.5`);
+      assert.ok(contrastRatio(muted, surface) >= 4.5, `${mode} muted/surface contrast < 4.5`);
+      assert.ok(contrastRatio(accent, surface) >= 4.5, `${mode} accent/surface contrast < 4.5`);
+      assert.ok(contrastRatio(accentInk, accent) >= 4.5, `${mode} accentInk/accent contrast < 4.5`);
+    }
 
     const archivedDetailResponse = await fetch(`${baseUrl}/events/${archivedSlug}`);
     const archivedDetail = await archivedDetailResponse.text();
@@ -89,13 +134,20 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(archivedDetail, /21 Haziran 2025/);
     assert.match(archivedDetail, /Tamamlanmış ve ziyaretçi arşivinde gösterilen sentetik etkinlik\./);
     assert.match(archivedDetail, /ARŞİV/);
+    assert.match(archivedDetail, new RegExp(`data-event-slug="${archivedSlug}"`));
 
     for (const unavailableSlug of [draftSlug, 'bulunmayan-etkinlik']) {
       const unavailableResponse = await fetch(`${baseUrl}/events/${unavailableSlug}`);
       const unavailablePage = await unavailableResponse.text();
       assert.equal(unavailableResponse.status, 404, `${unavailableSlug} should return 404`);
+      assert.match(unavailablePage, /Bu sayfa burada yok\./);
+      assert.match(unavailablePage, /href="\/"|\\"href\\":\\"\/\\"/);
       assert.doesNotMatch(unavailablePage, new RegExp(draftName));
     }
+
+    const countdownSource = await readFile(countdownSourceUrl, 'utf8');
+    assert.match(countdownSource, /T00:00:00\+03:00/);
+    assert.doesNotMatch(countdownSource, /T00:00:00Z/);
   } finally {
     child.kill('SIGTERM');
     await Promise.race([
