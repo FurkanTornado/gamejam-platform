@@ -164,6 +164,8 @@ async function applyDecision(client: PoolClient, principal: AuthenticatedPrincip
       conflict(decision === 'waitlisted'
         ? 'Yedek listesine almak için e-posta ve öğrencilik doğrulanmalıdır.'
         : 'Kabul için e-posta ve öğrencilik doğrulanmalıdır.');
+    if (app.applicationStatus === 'submitted' && (decision === 'accepted' || decision === 'waitlisted'))
+      conflict(decision === 'waitlisted' ? 'Yedek kararı için önce adayı puanlayın.' : 'Kabul kararı için önce adayı puanlayın.');
     if (!canTransition(app.applicationStatus, decision)) conflict('Durum geçişi geçersiz.');
     const settings = await getSelectionSettings(event.id, client);
     if (decision === 'accepted') {
@@ -282,9 +284,17 @@ export async function retrySelectionOutbox(principal: AuthenticatedPrincipal, sl
 }
 
 export function csvCell(value: string | number) {
-  let s=String(value);
-  s=s.replace(/(^|[,;]|\r\n|\r|\n)([\s\u0000-\u001f]*)(?=[=+@-])/g,"$1$2'");
-  return '"' + s.replaceAll('"','""') + '"';
+  const s=String(value);
+  const chars=[...s];
+  const isFormula=(ch:string)=>ch==='='||ch==='+'||ch==='-'||ch==='@';
+  for(let i=0;i<chars.length;i++) {
+    if(i>0 && ![',',';','\r','\n'].includes(chars[i-1])) continue;
+    let j=i;
+    while(j<chars.length && /[\s\u0000-\u001f]/.test(chars[j])) j++;
+    if(chars[j]==='"') j++;
+    if(j<chars.length && isFormula(chars[j])) { chars.splice(j,0,"'"); i=j; }
+  }
+  return '"' + chars.join('').replaceAll('"','""') + '"';
 }
 export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug: string) {
   const event=await authorized(principal,slug);

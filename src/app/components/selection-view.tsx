@@ -1,5 +1,5 @@
 'use client';
-import { useState, type FormEventHandler } from 'react';
+import { useEffect, useState, type FormEventHandler } from 'react';
 import type { SelectionRow, SelectionSettings, Criterion } from '@/lib/selection/selection-types';
 import type { ApplicationDocumentMetadata } from '@/lib/applications/types';
 import { istanbulLocalInput, formatIstanbulDeadline } from '@/lib/selection/selection-time';
@@ -59,6 +59,9 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
 }) {
   const verificationBlocked=row.applicationStatus==='submitted' &&
     (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified');
+  const scoringRequired=row.applicationStatus==='submitted' && !verificationBlocked;
+  const [decision,setDecision]=useState('');
+  useEffect(()=>setDecision(''),[row.applicationStatus]);
   return <article className={'management-panel '+styles.panel} data-selection-card={row.id}>
     <h3>{row.fullName} · #{row.id}</h3>
     <p>{row.category} · {row.classYear}. sınıf · {row.department} · {selectionLabel(row.applicationStatus)}</p>
@@ -75,7 +78,7 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
     {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
     {message?.error && <p className={styles.cardFeedback} role="alert">{message.error}</p>}
     {message?.notice && <p className={styles.cardFeedback} role="status">{message.notice}</p>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}{scoringRequired && <p role="note">Kabul veya yedek kararı için önce adayı puanlayın. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
       {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any"
         value={draft?.scores?.[c.key] ?? (row.myScores[c.key] == null ? '' : String(row.myScores[c.key]))} required
@@ -85,9 +88,9 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
       <button className="hero-cta" data-selection-focus="evaluate" disabled={busy || verificationBlocked}>Puanı kaydet</button>
     </form></>}
     {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
-      <label>Karar<select name="decision" defaultValue={verificationBlocked?'rejected':'accepted'}>
-        <option value="accepted" disabled={verificationBlocked}>{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>
-        {row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={verificationBlocked}>Yedek</option>}
+      <label>Karar<select name="decision" value={decision} required onChange={e=>setDecision(e.target.value)}>
+        <option value="accepted" disabled={verificationBlocked||scoringRequired}>{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>
+        {row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={verificationBlocked||scoringRequired}>Yedek</option>}
         <option value="rejected">Reddet</option></select></label>
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} value={draft?.reason ?? ''}
         onChange={e=>onDraftChange({reason:e.target.value})} /></label>

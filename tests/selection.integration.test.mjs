@@ -139,6 +139,9 @@ test('G01 selection and participation enforce event boundaries and concurrency',
       assert.match(r.json.error.message,/doğrulanmalı|doğrulanmalıdır/i);
     }
     assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'submitted');
+    await pool.query("UPDATE event_applications SET application_status='submitted',email_verification_status='verified',verified_email_address=email, email_verified_at=clock_timestamp(),student_status_verification='verified' WHERE id=$1",[id]);
+    const verified=id;
+    for(const decision of ['accepted','waitlisted']) { const blocked=await decide(e,verified,decision); assert.equal(blocked.status,409); assert.match(blocked.json.error.message,/önce adayı puanlayın/i); }
     ok(await decide(e,id,'rejected','Synthetic rejection'));
     assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'rejected');
     for(const [suffix,status] of [['review','under_review'],['waitlisted','waitlisted']]) {
@@ -184,7 +187,7 @@ test('G01 selection and participation enforce event boundaries and concurrency',
       if(cell!==''||row.length){row.push(cell);rows.push(row);}
       return rows;
     };
-    const e=await event('csv-dialects',4), names=['ad;=1+1;son "tırnak"','ad,=1+1','=TOPLA(1;2)','ad\r\n=1+1\r\nson'];
+    const e=await event('csv-dialects',4), names=['ad;=1+1;son \"tırnak\"','ad,=1+1','=TOPLA(1;2)','ad\r\n=1+1\r\nson'];
     const ids=[];
     for(let i=0;i<names.length;i++) ids.push(await application(e,[a,b,second,outsider][i],'csv-safe-'+i));
     await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[0],names[0]]);
@@ -204,6 +207,10 @@ test('G01 selection and participation enforce event boundaries and concurrency',
     const commaRows=parse(commaText,',');
     assert.deepEqual(commaRows.map(row=>row[1]),rows.map(row=>row[1]));
     for(const row of commaRows) for(const cell of row) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    for(const name of ['ad,\"=1+1','ad,\"\"=1+1','ad, \"=1+1','ad;\"=1+1;son','ad;=1+1;son','=2+2','ad\r\n=1+1']) {
+      const safe=services.selection.csvCell(name);
+      for(const delimiter of [',',';']) for(const cell of parse(safe,delimiter)[0]) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    }
     assert.ok(response.text.includes('tırnak'));
     assert.ok(!response.text.includes('private'));
   });
