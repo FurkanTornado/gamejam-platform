@@ -15,6 +15,7 @@ import {
 import {
   extendJamEnd,
   getJamSettings,
+  listJamExtensionHistory,
   newOpeningTimeWouldBeFuture,
   listJamMonitoring,
   notifyJamExtension,
@@ -121,7 +122,7 @@ export async function getJamDashboard(
         context.event.id,
         principal.userId,
       );
-      if (!team && !organizer)
+      if (!team && !organizer && !staff)
         throw new AppError("NOT_FOUND", "Yarışma alanı bulunamadı.");
     }
     if (!organizer && !staff && !participant)
@@ -207,23 +208,32 @@ export async function updateJamSettings(
     const currentEnd = current?.endsAt
         ? Date.parse(String(current.endsAt))
         : null,
-      newEnd = input.endsAt ? Date.parse(input.endsAt) : null;
+      newEnd = input.endsAt ? Date.parse(input.endsAt) : null,
+      started = Boolean(
+        current?.startsAt &&
+          (await client.query<{ started: boolean }>(
+            "SELECT starts_at<=clock_timestamp() AS started FROM event_jam_settings WHERE event_id=$1::bigint",
+            [context.event.id],
+          )).rows[0]?.started,
+      );
     if (
-      current &&
-      (currentEnd === null
-        ? newEnd !== null
-        : newEnd === null || currentEnd !== newEnd)
+      started &&
+      ((currentEnd !== null && newEnd !== currentEnd) ||
+        (currentEnd === null && newEnd !== null && newEnd <= Date.now()))
     )
       throw new AppError(
         "CONFLICT",
-        "Mevcut bitiş zamanı yalnız gerekçeli süre uzatmayla değiştirilebilir.",
+        "Yarışma başladıktan sonra bitiş yalnız bir kez girilebilir; sonraki değişiklikler gerekçeli süre uzatmayla yapılır.",
       );
     if (
       current?.revealed &&
-      input.opensAt &&
-      (await newOpeningTimeWouldBeFuture(client, input.opensAt))
+      (!input.opensAt ||
+        (await newOpeningTimeWouldBeFuture(client, input.opensAt)))
     )
-      throw new AppError("CONFLICT", "Açılmış tema ileri tarihe alınamaz.");
+      throw new AppError(
+        "CONFLICT",
+        "Açılmış tema yeniden gizlenemez veya ileri tarihe alınamaz.",
+      );
     await saveJamSettings(client, context.event.id, input);
     return { saved: true };
   });
@@ -285,6 +295,7 @@ export async function getJamMonitor(
     return {
       settings: await getJamSettings(client, context.event.id),
       teams: await listJamMonitoring(client, context.event.id),
+      history: await listJamExtensionHistory(client, context.event.id),
     };
   } finally {
     client.release();

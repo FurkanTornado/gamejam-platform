@@ -264,6 +264,7 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
 
   const org = principal(organizer),
     [p1, p2, p3, p4] = participants.map(principal);
+  await addRole(p1, "instructor");
   const baseSettings = {
     teamCount: 2,
     minMembers: 2,
@@ -280,6 +281,8 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
   assert.equal(mapped.category, "Programlama");
   assert.equal(mapped.roleType, "programmer");
   assert.equal(mapped.roleSource, "application");
+  assert.deepEqual((await services.formation.getTeamManagement(org, slug)).categories, ["Programlama"]);
+  assert.equal("email" in mapped, false, "team management does not return participant email addresses");
   await statusOf(
     () =>
       services.formation.setParticipantRole(org, slug, p1.userId, "designer"),
@@ -349,22 +352,42 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
   await services.inputs.submitCreativeInputs(p1, slug, {
     values: ["A", "B", "Mavi", "Sarı", "Bir cümle"],
   });
-  await services.inputs.updateCreativeInputSettings(org, slug, {
-    ...inputSettings,
-    inputs: [
-      { kind: "concept", count: 1 },
-      { kind: "color", count: 1 },
-      { kind: "sentence", count: 1 },
+  const changedSettings = { ...inputSettings, inputs: [
+    { kind: "concept", count: 3 },
+    { kind: "color", count: 2 },
+    { kind: "sentence", count: 1 },
+  ] };
+  await services.inputs.updateCreativeInputSettings(org, slug, changedSettings);
+  const studentInput = await services.inputs.getCreativeInputs(p1, slug);
+  assert.deepEqual(studentInput.own.entries, [
+    { kind: "concept", values: ["A", "B"] },
+    { kind: "color", values: ["Mavi", "Sarı"] },
+    { kind: "sentence", values: ["Bir cümle"] },
+  ]);
+  assert.deepEqual(studentInput.own.missingInputs, [{ kind: "concept", count: 1 }]);
+  const adminInput = await services.inputs.getCreativeInputs(org, slug);
+  assert.deepEqual(adminInput.missing.find((person) => person.userId === p1.userId)?.missingInputs,
+    [{ kind: "concept", count: 1 }], "organizer sees the same type-specific missing answer");
+  await services.inputs.submitCreativeInputs(p1, slug, {
+    values: [
+      { kind: "concept", values: ["A", "B", "C"] },
+      { kind: "color", values: ["Mavi", "Sarı"] },
+      { kind: "sentence", values: ["Bir cümle"] },
     ],
   });
+  assert.deepEqual((await services.inputs.getCreativeInputs(p1, slug)).own.missingInputs, []);
   const savedResponse = await pool.query(
     `SELECT values FROM event_team_input_responses WHERE event_id=$1::bigint AND user_id=$2`,
     [eventId, p1.userId],
   );
   assert.deepEqual(
     savedResponse.rows[0].values,
-    ["A", "B", "Mavi", "Sarı", "Bir cümle"],
-    "settings changes preserve existing input",
+    [
+      { kind: "concept", values: ["A", "B", "C"] },
+      { kind: "color", values: ["Mavi", "Sarı"] },
+      { kind: "sentence", values: ["Bir cümle"] },
+    ],
+    "settings changes preserve values under their original input kinds",
   );
   await services.inputs.updateCreativeInputSettings(org, slug, inputSettings);
   await services.inputs.updateCreativeInputSettings(org, slug, {
@@ -415,16 +438,22 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     theme: hiddenTheme,
     description: "Synthetic hidden description",
     rules: "Synthetic public rules",
-    opensAt: "2999-01-01T10:00",
+    opensAt: null,
     startsAt: "2999-01-01T10:00",
-    endsAt: "2999-01-02T10:00",
+    endsAt: null,
   };
   await services.jam.updateJamSettings(org, slug, jamBase);
-  await statusOf(
-    () => services.jam.getJamDashboard(p1, slug),
-    404,
-    "participant without a team cannot open the jam area",
-  );
+  const noTeamWorkspace = await services.workspace.getTeamWorkspace(p1, slug);
+  assert.equal(noTeamWorkspace.noTeam, true, "a participant without a team can open their input page");
+  assert.equal(noTeamWorkspace.team, null);
+  const noTeamJam = await services.jam.getJamDashboard(p1, slug);
+  assert.equal(noTeamJam.settings.themeVisible, false, "a teamless participant/instructor sees no unrevealed theme");
+  assert.equal("theme" in noTeamJam.settings, false);
+  await services.jam.updateJamSettings(org, slug, { ...jamBase, opensAt: "2999-01-01T10:00" });
+  await statusOf(() => services.jam.updateJamSettings(org, slug, { ...jamBase, endsAt: "2999-01-01T09:00" }), 400,
+    "an end time before a scheduled start is invalid");
+  await services.jam.updateJamSettings(org, slug, { ...jamBase, opensAt: "2999-01-01T10:00", endsAt: "2999-01-02T10:00" });
+  await services.jam.updateJamSettings(org, slug, jamBase);
   const preview = await services.formation.previewTeams(org, slug);
   assert.equal(preview.assignments.length, 2);
   assert.ok(preview.assignments.every((team) => team.members.length === 2));
@@ -448,9 +477,20 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     409,
     "a preview can be finalized once",
   );
+  const redistribution = await services.formation.previewTeams(org, slug);
+  await statusOf(
+    () => services.formation.finalizeTeams(org, slug, redistribution.previewId),
+    400,
+    "a second distribution requires a recorded reason",
+  );
+  await services.formation.finalizeTeams(org, slug, redistribution.previewId, "Synthetic first rebalance");
   const firstTeams = (await services.formation.getTeamManagement(org, slug))
     .teams;
   assert.equal(firstTeams.length, 2);
+  assert.ok(firstTeams.every((team) => !("email" in team.members[0])), "team member responses omit email addresses");
+  const distributionHistory = (await services.formation.getTeamManagement(org, slug)).distributions;
+  assert.equal(new Set(distributionHistory.map((item) => item.generation)).size, 2);
+  assert.ok(distributionHistory.some((item) => item.reason === "Synthetic first rebalance"));
   await services.workspace.updateTeamProfile(org, slug, firstTeams[0].teamId, {
     name: "Synthetic team profile",
     description: "Visible to teammates",
@@ -526,11 +566,37 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     409,
     "team writing before start must return 409",
   );
+  const openingRace = await Promise.allSettled([
+    services.jam.updateJamSettings(org, slug, {
+      ...jamBase,
+      opensAt: "2000-01-01T10:00",
+      startsAt: "2000-01-01T10:00",
+    }),
+    services.jam.updateJamSettings(org, slug, {
+      ...jamBase,
+      opensAt: "2999-01-02T10:00",
+      startsAt: "2000-01-01T10:00",
+    }),
+    services.jam.getJamDashboard(p1, slug),
+  ]);
+  assert.ok(openingRace.slice(0, 2).every((result) => result.status === "fulfilled" || services.toJsonErrorResponse(result.reason).status === 409),
+    "opening time updates racing the reveal return success or conflict, never 5xx");
+  if (openingRace[2].status === "fulfilled" && openingRace[2].value.settings.themeVisible)
+    assert.ok(Date.parse(openingRace[2].value.settings.opensAt) <= Date.now(), "a racing reveal is visible only after its opening time");
+  const startedWithoutEnd = await services.jam.getJamDashboard(p1, slug);
+  assert.equal(startedWithoutEnd.settings.endsAt, null);
   await services.jam.updateJamSettings(org, slug, {
     ...jamBase,
     opensAt: "2000-01-01T10:00",
     startsAt: "2000-01-01T10:00",
+    endsAt: "2999-01-02T10:00",
   });
+  await statusOf(() => services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
+    opensAt: "2000-01-01T10:00",
+    startsAt: "2000-01-01T10:00",
+    endsAt: "2999-01-03T10:00",
+  }), 409, "a started jam with an end time requires a reasoned extension");
   const visible = await services.jam.getJamDashboard(p1, slug);
   assert.equal(visible.settings.themeVisible, true);
   assert.equal(visible.settings.theme, hiddenTheme);
@@ -539,10 +605,18 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
       services.jam.updateJamSettings(org, slug, {
         ...jamBase,
         opensAt: "2999-01-02T10:00",
+        startsAt: "2000-01-01T10:00",
+        endsAt: "2999-01-02T10:00",
       }),
     409,
     "an open theme cannot be hidden again",
   );
+  await statusOf(() => services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
+    opensAt: null,
+    startsAt: "2000-01-01T10:00",
+    endsAt: "2999-01-02T10:00",
+  }), 409, "an open theme cannot have its opening time cleared");
   const otherTeamUser = participants.find(
     (person) => person.userId === memberB.userId,
   );
@@ -574,10 +648,15 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     400,
     "GitHub URL must match the verified form",
   );
+  await statusOf(() => services.workspace.updateTeamRepository(selectedTeamUser, slug, "https://github.com/../synthetic-game"), 400,
+    "GitHub owner cannot consist only of dots");
+  await statusOf(() => services.workspace.updateTeamRepository(selectedTeamUser, slug, "https://github.com/synthetic-owner/..."), 400,
+    "GitHub repository cannot consist only of dots");
   const otherWorkspace = await services.workspace.getTeamWorkspace(
     otherTeamUser,
     slug,
   );
+  assert.equal("email" in otherWorkspace.members[0], false, "workspace team members do not expose email addresses");
   assert.equal(otherWorkspace.tasks.length, 0);
   assert.equal(otherWorkspace.devlogs.length, 0);
   assert.equal(otherWorkspace.repository, null);
@@ -689,6 +768,9 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     ).rows[0].n,
     1,
   );
+  const shownChange = (await services.formation.getTeamManagement(org, slug)).changes.find((item) => item.reason === "Synthetic balance adjustment");
+  assert.ok(shownChange?.actorName && shownChange?.userName && shownChange?.fromTeamName && shownChange?.toTeamName,
+    "organizer history includes actor, person, before, after, time, and reason");
 
   const refill = await services.formation.previewTeams(org, slug);
   await pool.query(`CREATE FUNCTION synthetic_fail_team_notice() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -697,8 +779,8 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     `CREATE TRIGGER synthetic_fail_team_notice BEFORE INSERT ON email_outbox FOR EACH ROW EXECUTE FUNCTION synthetic_fail_team_notice()`,
   );
   const finalized = await Promise.allSettled([
-    services.formation.finalizeTeams(org, slug, refill.previewId),
-    services.formation.finalizeTeams(org, slug, refill.previewId),
+    services.formation.finalizeTeams(org, slug, refill.previewId, "Synthetic concurrent finalization"),
+    services.formation.finalizeTeams(org, slug, refill.previewId, "Synthetic concurrent finalization"),
   ]);
   await pool.query(`DROP TRIGGER synthetic_fail_team_notice ON email_outbox`);
   await pool.query(`DROP FUNCTION synthetic_fail_team_notice()`);
@@ -715,8 +797,16 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
   const currentTeams = (await services.formation.getTeamManagement(org, slug))
     .teams;
   assert.equal(currentTeams.length, 2);
-  const groupA = currentTeams[0],
-    groupB = currentTeams[1];
+  await services.formation.updateTeamSettings(org, slug, { ...staleSettings, minMembers: 2 });
+  await statusOf(() => services.formation.changeTeamMember(org, slug, {
+    userId: currentTeams[0].members[0].userId,
+    targetTeamId: currentTeams[1].teamId,
+    reason: "Synthetic source rule check",
+  }), 409, "a transfer that makes the source team deficient is rejected");
+  await services.formation.updateTeamSettings(org, slug, staleSettings);
+  const refreshedTeams = (await services.formation.getTeamManagement(org, slug)).teams;
+  const groupA = refreshedTeams[0],
+    groupB = refreshedTeams[1];
   const simultaneous = await Promise.allSettled([
     services.formation.changeTeamMember(org, slug, {
       userId: groupA.members[0].userId,
@@ -757,7 +847,7 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
 
   const beforeRemoval = (await services.formation.getTeamManagement(org, slug))
       .teams,
-    removeTeam = beforeRemoval.find((team) => team.members.length > 1);
+    removeTeam = beforeRemoval.find((team) => team.members.length === 1);
   assert.ok(removeTeam);
   const removeTarget = removeTeam.members[0],
     removedUser = participants.find(
@@ -769,11 +859,11 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     targetTeamId: null,
     reason: "Synthetic member removal",
   });
-  await statusOf(
-    () => services.workspace.getTeamWorkspace(removedUser, slug),
-    404,
-    "removed participant loses old team access",
-  );
+  const afterRemoval = await services.workspace.getTeamWorkspace(removedUser, slug);
+  assert.equal(afterRemoval.noTeam, true, "a removed participant can still open their input page");
+  assert.equal(afterRemoval.tasks.length, 0, "a removed participant cannot access former team tasks");
+  await statusOf(() => services.workspace.getTeamWorkspace(removedUser, slug, removeTeam.teamId), 404,
+    "removed participant cannot open the former team workspace");
   const removedHistory = await pool.query(
     `SELECT count(*)::int AS n FROM event_team_memberships WHERE event_id=$1::bigint AND user_id=$2 AND active=false`,
     [eventId, removeTarget.userId],
@@ -782,15 +872,17 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     removedHistory.rows[0].n >= 1,
     "removed membership history remains",
   );
+  assert.ok((await services.formation.getTeamManagement(org, slug)).endedMemberships.some((item) => item.userId === removeTarget.userId && item.reason === "Synthetic member removal"),
+    "organizer can read ended team membership and its reason");
   assert.ok(removeTeam);
 
   const revokeTarget = participants.find(
     (person) =>
-      person.userId !== removeTarget.userId && person.userId !== moving.userId,
+      person.userId !== removeTarget.userId && person.userId !== moving.userId && person.userId !== p1.userId,
   );
   const revokePreview = await services.formation.previewTeams(org, slug);
   const revokeRace = await Promise.allSettled([
-    services.formation.finalizeTeams(org, slug, revokePreview.previewId),
+    services.formation.finalizeTeams(org, slug, revokePreview.previewId, "Synthetic pre-revocation distribution"),
     services.account.revokeEventRole(
       org,
       slug,
@@ -848,6 +940,7 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     extensionHistory.rows[0].reason,
     "Synthetic schedule adjustment",
   );
+  assert.equal((await services.jam.getJamMonitor(org, slug)).history[0].reason, "Synthetic schedule adjustment");
   await statusOf(
     () =>
       services.jam.extendJam(org, slug, {
@@ -866,6 +959,17 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     "all outbox messages omit the theme",
   );
 
+  await services.formation.updateTeamSettings(org, slug, { ...staleSettings, minMembers: 2 });
+  const targetTeam = (await services.formation.getTeamManagement(org, slug)).teams[0];
+  for (const member of targetTeam.members) {
+    await services.formation.changeTeamMember(org, slug, {
+      userId: member.userId,
+      targetTeamId: null,
+      reason: "Synthetic team repair preparation",
+    });
+  }
+  const emptyTeam = (await services.formation.getTeamManagement(org, slug)).teams.find((team) => team.members.length === 0);
+  assert.ok(emptyTeam, "a team can remain below the minimum after member departures");
   const added = await addUser("p5");
   await services.account.assignEventRole(
     org,
@@ -887,18 +991,65 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     added.userId,
     "programmer",
   );
-  const availableTeam = (
-    await services.formation.getTeamManagement(org, slug)
-  ).teams.find((team) => team.memberCount < 3);
-  assert.ok(availableTeam, "a new participant has a team with capacity");
   await services.formation.changeTeamMember(org, slug, {
     userId: added.userId,
-    targetTeamId: availableTeam.teamId,
+    targetTeamId: emptyTeam.teamId,
     reason: "Synthetic new participant",
   });
   assert.equal(
     (await services.workspace.getTeamWorkspace(added, slug)).team.teamId,
-    availableTeam.teamId,
+    emptyTeam.teamId,
     "organizer can add a new active participant with a reason",
   );
+  const addedSecond = await addUser("p6");
+  await services.account.assignEventRole(org, slug, addedSecond.userId, "participant");
+  addedSecond.eventMemberships.push({
+    id: `${eventId}-${addedSecond.userId}-participant`,
+    eventId,
+    eventSlug: slug,
+    eventName: name,
+    roleCode: "participant",
+    status: "active",
+  });
+  await services.formation.setParticipantRole(org, slug, addedSecond.userId, "designer");
+  await services.formation.changeTeamMember(org, slug, {
+    userId: addedSecond.userId,
+    targetTeamId: emptyTeam.teamId,
+    reason: "Synthetic second replacement member",
+  });
+  assert.equal(
+    (await services.workspace.getTeamWorkspace(addedSecond, slug)).team.teamId,
+    emptyTeam.teamId,
+    "a second individual addition repairs the underfilled team",
+  );
+  const lastSlotUsers = await Promise.all([addUser("p7"), addUser("p8")]);
+  for (const [index, user] of lastSlotUsers.entries()) {
+    await services.account.assignEventRole(org, slug, user.userId, "participant");
+    user.eventMemberships.push({
+      id: `${eventId}-${user.userId}-participant`, eventId, eventSlug: slug, eventName: name, roleCode: "participant", status: "active",
+    });
+    await services.formation.setParticipantRole(org, slug, user.userId, index ? "designer" : "programmer");
+  }
+  const lastSlotRace = await Promise.allSettled(lastSlotUsers.map((user, index) => services.formation.changeTeamMember(org, slug, {
+    userId: user.userId,
+    targetTeamId: emptyTeam.teamId,
+    reason: `Synthetic last-place race ${index + 1}`,
+  })));
+  assert.equal(lastSlotRace.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(lastSlotRace.filter((result) => result.status === "rejected").length, 1);
+  assert.ok(lastSlotRace.every((result) => result.status === "fulfilled" || services.toJsonErrorResponse(result.reason).status === 409),
+    "simultaneous additions to the last place produce a conflict instead of a server error");
+  const lastSlotMemberships = await pool.query(`SELECT count(*)::int AS n FROM event_team_memberships WHERE event_id=$1::bigint AND team_id=$2::bigint AND active`, [eventId, emptyTeam.teamId]);
+  assert.equal(lastSlotMemberships.rows[0].n, 3);
+
+  await services.formation.updateTeamSettings(org, slug, { ...staleSettings, minMembers: 1, maxMembers: 4 });
+  const otherTeam = (await services.formation.getTeamManagement(org, slug)).teams.find((team) => team.teamId !== emptyTeam.teamId);
+  const samePersonRace = await Promise.allSettled([
+    services.formation.changeTeamMember(org, slug, { userId: added.userId, targetTeamId: otherTeam.teamId, reason: "Synthetic concurrent placement A" }),
+    services.formation.changeTeamMember(org, slug, { userId: added.userId, targetTeamId: emptyTeam.teamId, reason: "Synthetic concurrent placement B" }),
+  ]);
+  assert.ok(samePersonRace.every((result) => result.status === "fulfilled" || services.toJsonErrorResponse(result.reason).status === 409),
+    "concurrent placements for one participant return success or conflict without a server error");
+  const finalPlacement = await pool.query(`SELECT count(*)::int AS n FROM event_team_memberships WHERE event_id=$1::bigint AND user_id=$2 AND active`, [eventId, added.userId]);
+  assert.equal(finalPlacement.rows[0].n, 1, "a concurrent placement leaves exactly one active membership");
 });

@@ -6,6 +6,7 @@ import { getSupportTickets } from "@/lib/jam/support-service";
 import { AppError } from "@/lib/errors/app-error";
 import { OrganizerSignInForm } from "@/app/components/organizer-sign-in-form";
 import { SupportManagementPanel } from "@/app/components/team-jam-panels";
+import { EventSectionNav } from "@/app/components/event-section-nav";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -19,7 +20,7 @@ export default async function Page({
       <main className="site-shell">
         <section className="management-panel sign-in-panel">
           <h1>Etkinlik desteğine giriş</h1>
-          <OrganizerSignInForm mode="applicant" eventSlug={slug} />
+          <OrganizerSignInForm mode="applicant" eventSlug={slug} section="support" />
         </section>
       </main>
     );
@@ -27,6 +28,7 @@ export default async function Page({
     const support = await getSupportTickets(principal, slug);
     return (
       <main className="site-shell">
+        <EventSectionNav slug={slug} eventId={support.eventId} principal={principal} current="support" showApply={false} />
         <nav
           className="editor-links"
           style={{ paddingTop: "20px" }}

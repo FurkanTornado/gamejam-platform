@@ -16,6 +16,7 @@ import {
   archiveActiveTeams,
   createTeam,
   createTeamPreview,
+  consumePreview,
   deleteRoleOverride,
   endTeamMember,
   findActiveTeamForUser,
@@ -23,6 +24,10 @@ import {
   hasActiveRole,
   listActiveTeamMembers,
   listTeamCandidates,
+  listEventCategories,
+  listEndedTeamMemberships,
+  listTeamChangeHistory,
+  listTeamDistributionHistory,
   listTeams,
   lockEvent,
   lockTeamPreview,
@@ -144,8 +149,12 @@ export async function getTeamManagement(
   try {
     const settings = await getTeamSettings(client, event.id),
       participants = await listTeamCandidates(client, event.id, settings),
-      teams = await listTeams(client, event.id);
-    return { settings, participants, teams };
+      teams = await listTeams(client, event.id),
+      categories = await listEventCategories(client, event.id),
+      changes = await listTeamChangeHistory(client, event.id),
+      endedMemberships = await listEndedTeamMemberships(client, event.id),
+      distributions = await listTeamDistributionHistory(client, event.id);
+    return { settings, participants, teams, categories, changes, endedMemberships, distributions };
   } finally {
     client.release();
   }
@@ -428,9 +437,11 @@ export async function finalizeTeams(
   principal: AuthenticatedPrincipal,
   slug: string,
   previewIdRaw: unknown,
+  reasonRaw?: unknown,
 ) {
   const event = await organizerEvent(principal, slug),
-    previewId = cleanText(previewIdRaw, 64, "Ön izleme kimliği", true);
+    previewId = cleanText(previewIdRaw, 64, "Ön izleme kimliği", true),
+    reason = cleanText(reasonRaw ?? "", 1000, "Yeniden dağıtım gerekçesi");
   if (!/^[0-9a-f-]{36}$/i.test(previewId))
     throw new AppError("VALIDATION_ERROR", "Ön izleme kimliği geçersiz.");
   return beginEventTransaction(event.id, principal.userId, async (client) => {
@@ -451,12 +462,21 @@ export async function finalizeTeams(
       candidates,
       settings,
     );
+    const existingTeams = await client.query<{ exists: boolean }>(
+      "SELECT EXISTS(SELECT 1 FROM event_teams WHERE event_id=$1::bigint AND active) AS exists",
+      [event.id],
+    );
+    if (existingTeams.rows[0]?.exists && !reason)
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Kesinleşmiş takımları yeniden dağıtmak için gerekçe gereklidir.",
+      );
     const generation = await nextGeneration(client, event.id);
     await archiveActiveTeams(
       client,
       event.id,
       principal.userId,
-      "Yeni takım dağıtımı kesinleştirildi.",
+      reason || "İlk takım dağıtımı kesinleştirildi.",
     );
     const memberIds: string[] = [];
     for (const assignment of current) {
@@ -466,6 +486,7 @@ export async function finalizeTeams(
         generation,
         principal.userId,
         assignment.teamIndex,
+        reason,
       );
       for (const member of assignment.members) {
         await addTeamMember(client, event.id, teamId, member);
@@ -479,9 +500,7 @@ export async function finalizeTeams(
       "teams_finalized",
       `teams:${event.id}:generation:${generation}`,
     );
-    await import("./team-repository").then((module) =>
-      module.consumePreview(client, previewId),
-    );
+    await consumePreview(client, previewId);
     return {
       finalized: true,
       generation,
@@ -554,6 +573,25 @@ function distributionForSaved(
   return valid;
 }
 
+function teamRuleDeficits(
+  members: Array<{ roleType?: unknown }>,
+  settings: TeamSettings,
+) {
+  return [
+    Math.max(0, settings.minMembers - members.length),
+    Math.max(
+      0,
+      settings.minProgrammers -
+        members.filter((member) => member.roleType === "programmer").length,
+    ),
+    Math.max(
+      0,
+      settings.minDesigners -
+        members.filter((member) => member.roleType === "designer").length,
+    ),
+  ];
+}
+
 export async function changeTeamMember(
   principal: AuthenticatedPrincipal,
   slug: string,
@@ -603,35 +641,18 @@ export async function changeTeamMember(
     if (targetTeamId) {
       if (targetMembers.length + 1 > settings.maxMembers)
         throw new AppError("CONFLICT", "Takım en çok üye sınırını aşar.");
-      const programmers =
-        targetMembers.filter((m) => m.roleType === "programmer").length +
-        (candidate.roleType === "programmer" ? 1 : 0);
-      const designers =
-        targetMembers.filter((m) => m.roleType === "designer").length +
-        (candidate.roleType === "designer" ? 1 : 0);
-      if (
-        targetMembers.length + 1 < settings.minMembers ||
-        programmers < settings.minProgrammers ||
-        designers < settings.minDesigners
-      )
-        throw new AppError("CONFLICT", "Hedef takım kuralı karşılanmıyor.");
     }
     if (fromTeam) {
       const remaining = sourceMembers.filter((row) => row.userId !== userId),
-        programmers = remaining.filter(
-          (row) => row.roleType === "programmer",
-        ).length,
-        designers = remaining.filter(
-          (row) => row.roleType === "designer",
-        ).length;
+        beforeDeficits = teamRuleDeficits(sourceMembers, settings),
+        afterDeficits = teamRuleDeficits(remaining, settings);
       if (
-        remaining.length < settings.minMembers ||
-        programmers < settings.minProgrammers ||
-        designers < settings.minDesigners
+        targetTeamId &&
+        afterDeficits.some((value, index) => value > beforeDeficits[index])
       )
         throw new AppError(
           "CONFLICT",
-          "Kaynak takım kuralı bozulacağı için işlem reddedildi.",
+          "Taşıma kaynak takımın eksiklerini büyüteceği için reddedildi.",
         );
       await endTeamMember(client, event.id, userId, principal.userId, reason);
     }

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getAuthenticatedPrincipal } from "@/lib/auth/session-service";
@@ -10,6 +9,7 @@ import {
   JamManagementPanel,
   SupportManagementPanel,
 } from "@/app/components/team-jam-panels";
+import { OrganizerHeader } from "@/app/components/organizer-header";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -33,25 +33,13 @@ export default async function Page({
       getSupportTickets(principal, slug),
     ]);
     return (
+      <>
+      <OrganizerHeader authenticated event={{ slug }} />
       <main className="site-shell">
-        <nav
-          className="editor-links"
-          style={{ paddingTop: "20px" }}
-          aria-label="Sayfa bağlantıları"
-        >
-          <Link className="back-link" href={`/organizer/events/${slug}`}>
-            Etkinlik yönetimine dön
-          </Link>
-          <Link className="back-link" href={`/organizer/events/${slug}/teams`}>
-            Takım yönetimi
-          </Link>
-          <Link className="back-link" href={`/events/${slug}/support`}>
-            Destek talepleri
-          </Link>
-        </nav>
         <JamManagementPanel slug={slug} initial={data} />
         <SupportManagementPanel slug={slug} initial={support} />
       </main>
+      </>
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") notFound();

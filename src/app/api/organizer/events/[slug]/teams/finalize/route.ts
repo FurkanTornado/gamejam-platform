@@ -13,7 +13,7 @@ export async function POST(request: Request, { params }: Context) {
         unknown
       > | null;
     return Response.json(
-      await finalizeTeams(principal, slug, body?.previewId),
+      await finalizeTeams(principal, slug, body?.previewId, body?.reason),
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

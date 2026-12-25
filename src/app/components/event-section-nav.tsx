@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { AuthenticatedPrincipal, EventRoleCode } from '@/lib/auth/roles';
 import styles from '@/app/components/event-section-nav.module.css';
 
-export type EventSectionKey = 'apply' | 'participation' | 'training' | 'payouts';
+export type EventSectionKey = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support';
 
 type EventSectionNavProps = {
   slug: string;
@@ -29,6 +29,8 @@ const PAYOUT_LINK_ROLES: ReadonlySet<EventRoleCode> = new Set([
   'instructor',
   'assistant',
 ]);
+const TEAM_LINK_ROLES: ReadonlySet<EventRoleCode> = new Set(['participant']);
+const SUPPORT_LINK_ROLES: ReadonlySet<EventRoleCode> = new Set(['instructor', 'assistant']);
 
 export function EventSectionNav({
   slug,
@@ -49,6 +51,8 @@ export function EventSectionNav({
 
   const canSeeTraining = [...activeRoles].some((role) => TRAINING_LINK_ROLES.has(role));
   const canSeePayouts = [...activeRoles].some((role) => PAYOUT_LINK_ROLES.has(role));
+  const canSeeTeam = [...activeRoles].some((role) => TEAM_LINK_ROLES.has(role));
+  const canSeeSupport = [...activeRoles].some((role) => SUPPORT_LINK_ROLES.has(role));
   const baseHref = `/events/${encodeURIComponent(slug)}`;
 
   const items: SectionLink[] = [];
@@ -63,6 +67,12 @@ export function EventSectionNav({
   }
   if (canSeePayouts) {
     items.push({ key: 'payouts', href: `${baseHref}/payouts`, label: 'Kişisel hakediş' });
+  }
+  if (canSeeTeam) {
+    items.push({ key: 'team', href: `${baseHref}/team`, label: 'Takımım' });
+  }
+  if (canSeeSupport) {
+    items.push({ key: 'support', href: `${baseHref}/support`, label: 'Destek' });
   }
 
   if (items.length <= 1) return null;

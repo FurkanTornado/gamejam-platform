@@ -92,6 +92,7 @@ export async function getSupportTickets(
         [event.id],
       );
       return {
+        eventId: event.id,
         tickets: await listSupportTickets(client, event.id, null),
         staff: true,
         staffMembers: staffMembers.rows,
@@ -115,6 +116,7 @@ export async function getSupportTickets(
     );
     if (!team) throw new AppError("NOT_FOUND", "Destek talepleri bulunamadı.");
     return {
+      eventId: event.id,
       tickets: await listSupportTickets(client, event.id, String(team.teamId)),
       staff: false,
       staffMembers: [],

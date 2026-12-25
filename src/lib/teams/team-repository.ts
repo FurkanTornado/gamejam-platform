@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type {
   CreativeInput,
+  CreativeInputEntry,
   TeamAssignment,
   TeamCandidate,
   TeamRoleType,
@@ -106,8 +107,8 @@ export async function listTeamCandidates(
   settings: TeamSettings,
 ): Promise<TeamCandidate[]> {
   const result = await client.query<TeamCandidate>(
-    `SELECT em.user_id AS "userId", COALESCE(NULLIF(up.display_name,''), u.name) AS name,
-            u.email, app.category,
+      `SELECT em.user_id AS "userId", COALESCE(NULLIF(up.display_name,''), u.name) AS name,
+            app.category,
             CASE WHEN app.category IS NOT NULL THEN ($2::jsonb)->>app.category
                  ELSE override.role_type END AS "roleType",
             CASE WHEN app.category IS NOT NULL THEN 'application'
@@ -242,10 +243,11 @@ export async function createTeam(
   generation: number,
   actorId: string,
   index: number,
+  reason = "",
 ): Promise<string> {
   const result = await client.query<{ id: string }>(
-    `INSERT INTO event_teams(event_id,generation,name,created_by) VALUES($1::bigint,$2,$3,$4) RETURNING id::text`,
-    [eventId, generation, `Takım ${index + 1}`, actorId],
+    `INSERT INTO event_teams(event_id,generation,name,created_by,distribution_reason) VALUES($1::bigint,$2,$3,$4,$5) RETURNING id::text`,
+    [eventId, generation, `Takım ${index + 1}`, actorId, reason],
   );
   return result.rows[0].id;
 }
@@ -309,7 +311,7 @@ export async function listActiveTeamMembers(
   teamId: string,
 ) {
   const result = await client.query<Record<string, unknown>>(
-    `SELECT tm.user_id AS "userId",COALESCE(NULLIF(up.display_name,''),u.name) AS name,u.email,tm.role_type AS "roleType"
+    `SELECT tm.user_id AS "userId",COALESCE(NULLIF(up.display_name,''),u.name) AS name,tm.role_type AS "roleType"
      FROM event_team_memberships tm JOIN event_memberships em
        ON em.event_id=tm.event_id AND em.user_id=tm.user_id AND em.role_code='participant' AND em.status='active'
      JOIN "user" u ON u.id=tm.user_id LEFT JOIN user_profiles up ON up.user_id=u.id
@@ -333,19 +335,6 @@ export async function endTeamMember(
     [eventId, userId, actorId, reason],
   );
   return result.rows[0]?.teamId ?? null;
-}
-
-export async function updateTeamProfile(
-  client: DbClient,
-  eventId: string,
-  teamId: string,
-  input: { name: string; description: string; shape: string; color: string },
-): Promise<void> {
-  await client.query(
-    `UPDATE event_teams SET name=$3,description=$4,emblem_shape=$5,emblem_color=$6
-    WHERE event_id=$1::bigint AND id=$2::bigint AND active`,
-    [eventId, teamId, input.name, input.description, input.shape, input.color],
-  );
 }
 
 export async function getInputSettings(client: DbClient, eventId: string) {
@@ -388,7 +377,7 @@ export async function saveInputResponse(
   client: DbClient,
   eventId: string,
   userId: string,
-  values: string[],
+  values: CreativeInputEntry[],
 ): Promise<void> {
   await client.query(
     `INSERT INTO event_team_input_responses(event_id,user_id,values) VALUES($1::bigint,$2,$3::jsonb)
@@ -416,6 +405,88 @@ export async function listInputResponses(client: DbClient, eventId: string) {
      LEFT JOIN event_team_input_responses r ON r.event_id=em.event_id AND r.user_id=em.user_id
      WHERE em.event_id=$1::bigint AND em.role_code='participant' AND em.status='active'
      ORDER BY name`,
+    [eventId],
+  );
+  return result.rows;
+}
+
+export async function listTeamInputResponses(
+  client: DbClient,
+  eventId: string,
+  teamId: string,
+) {
+  const result = await client.query<Record<string, unknown>>(
+    `SELECT em.user_id AS "userId",COALESCE(NULLIF(up.display_name,''),u.name) AS name,
+            r.values,r.updated_at::text AS "updatedAt"
+     FROM event_team_memberships tm
+     JOIN event_memberships em ON em.event_id=tm.event_id AND em.user_id=tm.user_id AND em.role_code='participant' AND em.status='active'
+     JOIN "user" u ON u.id=em.user_id LEFT JOIN user_profiles up ON up.user_id=u.id
+     LEFT JOIN event_team_input_responses r ON r.event_id=em.event_id AND r.user_id=em.user_id
+     WHERE tm.event_id=$1::bigint AND tm.team_id=$2::bigint AND tm.active
+     ORDER BY COALESCE(NULLIF(up.display_name,''),u.name)`,
+    [eventId, teamId],
+  );
+  return result.rows;
+}
+
+export async function listEventCategories(client: DbClient, eventId: string) {
+  const result = await client.query<{ category: string }>(
+    `SELECT DISTINCT btrim(category) AS category FROM event_applications
+     WHERE event_id=$1::bigint AND category IS NOT NULL AND btrim(category)<>''
+     ORDER BY category`,
+    [eventId],
+  );
+  return result.rows.map((row) => row.category);
+}
+
+export async function listTeamChangeHistory(client: DbClient, eventId: string) {
+  const result = await client.query<Record<string, unknown>>(
+    `SELECT h.id::text AS id,h.user_id AS "userId",
+            COALESCE(NULLIF(target_profile.display_name,''),target.name) AS "userName",
+            h.actor_user_id AS "actorUserId",COALESCE(NULLIF(actor_profile.display_name,''),actor.name) AS "actorName",
+            h.from_team_id::text AS "fromTeamId",source.name AS "fromTeamName",
+            h.to_team_id::text AS "toTeamId",destination.name AS "toTeamName",
+            h.reason,h.changed_at::text AS "changedAt"
+     FROM event_team_change_history h
+     JOIN "user" target ON target.id=h.user_id LEFT JOIN user_profiles target_profile ON target_profile.user_id=target.id
+     JOIN "user" actor ON actor.id=h.actor_user_id LEFT JOIN user_profiles actor_profile ON actor_profile.user_id=actor.id
+     LEFT JOIN event_teams source ON source.event_id=h.event_id AND source.id=h.from_team_id
+     LEFT JOIN event_teams destination ON destination.event_id=h.event_id AND destination.id=h.to_team_id
+     WHERE h.event_id=$1::bigint ORDER BY h.changed_at DESC,h.id DESC`,
+    [eventId],
+  );
+  return result.rows;
+}
+
+export async function listEndedTeamMemberships(client: DbClient, eventId: string) {
+  const result = await client.query<Record<string, unknown>>(
+    `SELECT tm.id::text AS id,tm.user_id AS "userId",
+            COALESCE(NULLIF(target_profile.display_name,''),target.name) AS "userName",
+            tm.team_id::text AS "teamId",t.name AS "teamName",
+            tm.ended_by AS "actorUserId",COALESCE(NULLIF(actor_profile.display_name,''),actor.name) AS "actorName",
+            tm.end_reason AS reason,tm.ended_at::text AS "endedAt"
+     FROM event_team_memberships tm JOIN event_teams t ON t.event_id=tm.event_id AND t.id=tm.team_id
+     JOIN "user" target ON target.id=tm.user_id LEFT JOIN user_profiles target_profile ON target_profile.user_id=target.id
+     LEFT JOIN "user" actor ON actor.id=tm.ended_by LEFT JOIN user_profiles actor_profile ON actor_profile.user_id=actor.id
+     WHERE tm.event_id=$1::bigint AND NOT tm.active
+     ORDER BY tm.ended_at DESC NULLS LAST,tm.id DESC`,
+    [eventId],
+  );
+  return result.rows;
+}
+
+export async function listTeamDistributionHistory(client: DbClient, eventId: string) {
+  const result = await client.query<Record<string, unknown>>(
+    `SELECT t.generation,t.id::text AS "teamId",t.name,t.distribution_reason AS reason,
+            t.created_by AS "actorUserId",COALESCE(NULLIF(up.display_name,''),u.name) AS "actorName",
+            t.created_at::text AS "createdAt",
+            COALESCE(jsonb_agg(jsonb_build_object('userId',tm.user_id,'name',COALESCE(NULLIF(member_profile.display_name,''),member.name),'roleType',tm.role_type)
+              ORDER BY COALESCE(NULLIF(member_profile.display_name,''),member.name)) FILTER(WHERE tm.id IS NOT NULL),'[]'::jsonb) AS members
+     FROM event_teams t JOIN "user" u ON u.id=t.created_by LEFT JOIN user_profiles up ON up.user_id=u.id
+     LEFT JOIN event_team_memberships tm ON tm.event_id=t.event_id AND tm.team_id=t.id
+     LEFT JOIN "user" member ON member.id=tm.user_id LEFT JOIN user_profiles member_profile ON member_profile.user_id=member.id
+     WHERE t.event_id=$1::bigint GROUP BY t.id,u.id,up.display_name
+     ORDER BY t.generation DESC,t.id`,
     [eventId],
   );
   return result.rows;

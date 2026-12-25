@@ -7,13 +7,14 @@ import {
   authorizeWorkspaceRequest,
   hasAnyActiveEventRole,
 } from "./workspace-access";
-import type { CreativeInput } from "./team-types";
+import type { CreativeInput, CreativeInputEntry } from "./team-types";
 import {
   findActiveTeamForUser,
   getInputResponse,
   getInputSettings,
   hasActiveRole,
   listInputResponses,
+  listTeamInputResponses,
   lockEvent,
   saveInputResponse,
   saveInputSettings,
@@ -97,6 +98,81 @@ function validateInputs(value: unknown): CreativeInput[] {
     return { kind: kind as CreativeInput["kind"], count };
   });
 }
+function normalizeEntries(
+  raw: unknown,
+  prompts: CreativeInput[],
+): CreativeInputEntry[] {
+  if (!Array.isArray(raw)) return [];
+  if (raw.every((item) => typeof item === "string")) {
+    let position = 0;
+    return prompts.map((prompt) => {
+      const values = raw.slice(position, position + prompt.count) as string[];
+      position += prompt.count;
+      return { kind: prompt.kind, values };
+    });
+  }
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { kind?: unknown; values?: unknown };
+    if (
+      typeof row.kind === "string" &&
+      INPUT_KINDS.includes(row.kind as (typeof INPUT_KINDS)[number]) &&
+      Array.isArray(row.values) &&
+      row.values.every((value) => typeof value === "string")
+    ) return [{ kind: row.kind as CreativeInput["kind"], values: row.values as string[] }];
+    return [];
+  });
+}
+function missingFor(entries: CreativeInputEntry[], prompts: CreativeInput[]) {
+  return prompts.flatMap((prompt) => {
+    const provided = entries.find((entry) => entry.kind === prompt.kind)?.values ?? [];
+    const missingCount = Math.max(
+      0,
+      prompt.count - provided.slice(0, prompt.count).filter((value) => value.trim()).length,
+    );
+    return missingCount ? [{ kind: prompt.kind, count: missingCount }] : [];
+  });
+}
+function validateResponse(raw: unknown, prompts: CreativeInput[]): CreativeInputEntry[] {
+  if (!Array.isArray(raw) || raw.length > 60)
+    throw new AppError("VALIDATION_ERROR", "Yanıt listesi geçersiz.");
+  if (raw.every((item) => typeof item === "string")) {
+    const expected = prompts.reduce((sum, prompt) => sum + prompt.count, 0);
+    if (raw.length !== expected)
+      throw new AppError("VALIDATION_ERROR", `Toplam ${expected} yanıt gereklidir.`);
+    const clean = raw.map((item) => text(item, 500, "Yanıt", true));
+    let position = 0;
+    return prompts.map((prompt) => {
+      const values = clean.slice(position, position + prompt.count);
+      position += prompt.count;
+      return { kind: prompt.kind, values };
+    });
+  }
+  const parsed = raw.map((item) => {
+    const row = bodyObject(item);
+    if (
+      typeof row.kind !== "string" ||
+      !INPUT_KINDS.includes(row.kind as (typeof INPUT_KINDS)[number]) ||
+      !Array.isArray(row.values) ||
+      row.values.length > 20
+    )
+      throw new AppError("VALIDATION_ERROR", "Yanıt türü veya sayısı geçersiz.");
+    return {
+      kind: row.kind as CreativeInput["kind"],
+      values: row.values.map((value) => text(value, 500, "Yanıt")),
+    };
+  });
+  const seen = new Set<string>();
+  for (const prompt of prompts) {
+    const entry = parsed.find((item) => item.kind === prompt.kind);
+    if (!entry || seen.has(prompt.kind) || entry.values.length !== prompt.count)
+      throw new AppError("VALIDATION_ERROR", "Her girdi türü için ayardaki sayıda yanıt gereklidir.");
+    seen.add(prompt.kind);
+  }
+  if (parsed.length !== prompts.length)
+    throw new AppError("VALIDATION_ERROR", "Yanıt türleri güncel ayarla eşleşmiyor.");
+  return prompts.map((prompt) => parsed.find((entry) => entry.kind === prompt.kind)!);
+}
 async function transaction<T>(
   eventId: string,
   actorId: string,
@@ -143,6 +219,13 @@ export async function updateCreativeInputSettings(
     principal.userId,
     ["organizer"],
     async (client) => {
+      const previous = await getInputSettings(client, event.id),
+        responses = await listInputResponses(client, event.id);
+      for (const response of responses) {
+        if (!Array.isArray(response.values) || response.values.length === 0) continue;
+        const entries = normalizeEntries(response.values, previous.inputs);
+        await saveInputResponse(client, event.id, String(response.userId), entries);
+      }
       await saveInputSettings(client, event.id, inputs, deadline);
       return {
         saved: true,
@@ -159,21 +242,27 @@ export async function submitCreativeInputs(
 ) {
   const event = (await authorizeWorkspaceRequest(principal, slug)).event,
     b = bodyObject(raw);
-  if (!Array.isArray(b.values) || b.values.length > 60)
-    throw new AppError("VALIDATION_ERROR", "Yanıt listesi geçersiz.");
-  const values = b.values.map((item) => text(item, 500, "Yanıt", true));
   return transaction(
     event.id,
     principal.userId,
     ["participant"],
     async (client) => {
       const settings = await getInputSettings(client, event.id),
-        expected = settings.inputs.reduce((sum, item) => sum + item.count, 0);
-      if (values.length !== expected)
-        throw new AppError(
-          "VALIDATION_ERROR",
-          `Toplam ${expected} yanıt gereklidir.`,
-        );
+        submitted = validateResponse(b.values, settings.inputs),
+        existing = await getInputResponse(client, event.id, principal.userId),
+        oldEntries = normalizeEntries(existing?.values, settings.inputs),
+        merged = oldEntries.filter((entry) => !settings.inputs.some((prompt) => prompt.kind === entry.kind));
+      for (const entry of submitted) {
+        const old = oldEntries.find((item) => item.kind === entry.kind),
+          prompt = settings.inputs.find((item) => item.kind === entry.kind)!;
+        merged.push({
+          kind: entry.kind,
+          values: [
+            ...entry.values,
+            ...(old?.values.slice(prompt.count) ?? []),
+          ],
+        });
+      }
       const deadline = await client.query<{ open: boolean }>(
         `SELECT deadline IS NULL OR deadline>clock_timestamp() AS open
       FROM (SELECT deadline FROM event_creative_input_settings WHERE event_id=$1::bigint) config`,
@@ -181,7 +270,7 @@ export async function submitCreativeInputs(
       );
       if (deadline.rows[0]?.open === false)
         throw new AppError("CONFLICT", "Yaratıcı girdi son tarihi geçti.");
-      await saveInputResponse(client, event.id, principal.userId, values);
+      await saveInputResponse(client, event.id, principal.userId, merged);
       return { saved: true, updatedAt: new Date().toISOString() };
     },
   );
@@ -213,10 +302,8 @@ export async function getCreativeInputs(
     const settings = await getInputSettings(client, event.id);
     if (organizer) {
       const responses = await listInputResponses(client, event.id),
-        received = new Set(
-          responses
-            .filter((row) => Array.isArray(row.values))
-            .map((row) => String(row.userId)),
+        byUser = new Map(
+          responses.map((row) => [String(row.userId), normalizeEntries(row.values, settings.inputs)]),
         );
       const participants = await client.query<{ userId: string; name: string }>(
         `SELECT em.user_id AS "userId",COALESCE(NULLIF(up.display_name,''),u.name) AS name FROM event_memberships em
@@ -226,29 +313,29 @@ export async function getCreativeInputs(
       );
       return {
         settings,
-        responses,
-        missing: participants.rows.filter((row) => !received.has(row.userId)),
+        responses: responses.map((row) => ({
+          ...row,
+          entries: normalizeEntries(row.values, settings.inputs),
+          missingInputs: missingFor(byUser.get(String(row.userId)) ?? [], settings.inputs),
+        })),
+        missing: participants.rows.flatMap((row) => {
+          const missingInputs = missingFor(byUser.get(String(row.userId)) ?? [], settings.inputs);
+          return missingInputs.length ? [{ ...row, missingInputs }] : [];
+        }),
         isOrganizer: true,
         isParticipant: false,
       };
     }
-    const own = await getInputResponse(client, event.id, principal.userId),
+    const rawOwn = await getInputResponse(client, event.id, principal.userId),
       current = await findActiveTeamForUser(client, event.id, principal.userId);
-    const all = current ? await listInputResponses(client, event.id) : [];
-    const visible = [];
-    for (const row of all) {
-      const membership = await findActiveTeamForUser(
-        client,
-        event.id,
-        String(row.userId),
-      );
-      if (
-        membership &&
-        String(membership.teamId) === String(current?.teamId) &&
-        Array.isArray(row.values)
-      )
-        visible.push(row);
-    }
+    const ownEntries = normalizeEntries(rawOwn?.values, settings.inputs),
+      own = rawOwn ? { ...rawOwn, entries: ownEntries, missingInputs: missingFor(ownEntries, settings.inputs) } : null,
+      visible = current
+        ? (await listTeamInputResponses(client, event.id, String(current.teamId))).map((row) => ({
+            ...row,
+            entries: normalizeEntries(row.values, settings.inputs),
+          }))
+        : [];
     return {
       settings,
       own,

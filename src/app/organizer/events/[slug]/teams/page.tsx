@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getAuthenticatedPrincipal } from "@/lib/auth/session-service";
@@ -7,6 +6,7 @@ import { getCreativeInputs } from "@/lib/teams/input-service";
 import { AppError } from "@/lib/errors/app-error";
 import { OrganizerSignInForm } from "@/app/components/organizer-sign-in-form";
 import { TeamManagementPanel } from "@/app/components/team-jam-panels";
+import { OrganizerHeader } from "@/app/components/organizer-header";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -30,19 +30,9 @@ export default async function Page({
       getCreativeInputs(principal, slug),
     ]);
     return (
+      <>
+      <OrganizerHeader authenticated event={{ slug }} />
       <main className="site-shell">
-        <nav
-          className="editor-links"
-          style={{ paddingTop: "20px" }}
-          aria-label="Sayfa bağlantıları"
-        >
-          <Link className="back-link" href={`/organizer/events/${slug}`}>
-            Etkinlik yönetimine dön
-          </Link>
-          <Link className="back-link" href={`/organizer/events/${slug}/jam`}>
-            Yarışma alanı
-          </Link>
-        </nav>
         <TeamManagementPanel
           slug={slug}
           initial={{
@@ -52,6 +42,7 @@ export default async function Page({
           }}
         />
       </main>
+      </>
     );
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") notFound();

@@ -142,16 +142,30 @@ export async function getTeamWorkspace(
           : "NOT_FOUND",
         "Bu takım çalışma alanı bulunamadı.",
       );
+    const member = eventParticipant
+      ? await findActiveTeamForUser(client, context.event.id, principal.userId)
+      : null;
+    if (eventParticipant && !member && !targetId)
+      return {
+        eventId: context.event.id,
+        team: null,
+        members: [],
+        tasks: [],
+        devlogs: [],
+        repository: null,
+        readOnly: false,
+        noTeam: true,
+      };
     const teamId = await selectedTeam(
-        client,
-        context.event.id,
-        principal,
-        targetId,
-      ),
+      client,
+      context.event.id,
+      principal,
+      targetId,
+    ),
       data = await getTeamWorkspaceRows(client, context.event.id, teamId);
     if (!data)
       throw new AppError("NOT_FOUND", "Takım çalışma alanı bulunamadı.");
-    return { ...data, readOnly: organizer && !eventParticipant };
+    return { ...data, eventId: context.event.id, readOnly: organizer && !eventParticipant };
   } finally {
     client.release();
   }
@@ -355,7 +369,8 @@ export async function updateTeamRepository(
   if (
     !/^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,39}\/[A-Za-z0-9_.-]{1,100}$/.test(
       url,
-    )
+    ) ||
+    url.split("/").slice(-2).some((segment) => /^\.+$/.test(segment))
   )
     throw new AppError(
       "VALIDATION_ERROR",

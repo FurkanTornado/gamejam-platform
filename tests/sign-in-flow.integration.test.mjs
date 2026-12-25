@@ -71,7 +71,7 @@ test('sign-in return targets keep organizer default and return applicants to all
     getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi'),
     '/events/yerel-game-jam-yayinlandi/apply',
   );
-  for (const section of ['apply', 'participation', 'training', 'payouts']) {
+  for (const section of ['apply', 'participation', 'training', 'payouts', 'team', 'support']) {
     assert.equal(
       getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi', section),
       `/events/yerel-game-jam-yayinlandi/${section}`,

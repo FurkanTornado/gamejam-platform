@@ -5,7 +5,7 @@ export async function getJamSettings(client: DbClient, eventId: string) {
   const result = await client.query<Record<string, unknown>>(
     `SELECT theme,description,rules,opens_at::text AS "opensAt",starts_at::text AS "startsAt",ends_at::text AS "endsAt",
             extension_revision AS "extensionRevision",updated_at::text AS "updatedAt",
-            (opens_at IS NULL OR opens_at<=clock_timestamp()) AS revealed,clock_timestamp()::text AS "serverNow"
+            (opens_at IS NOT NULL AND opens_at<=clock_timestamp()) AS revealed,clock_timestamp()::text AS "serverNow"
      FROM event_jam_settings WHERE event_id=$1::bigint`,
     [eventId],
   );
@@ -39,18 +39,6 @@ export async function saveJamSettings(
       input.endsAt,
     ],
   );
-}
-
-export async function jamRevealAlreadyHappened(
-  client: DbClient,
-  eventId: string,
-): Promise<boolean> {
-  const result = await client.query<{ revealed: boolean }>(
-    `SELECT opens_at IS NOT NULL AND opens_at<=clock_timestamp() AS revealed
-    FROM event_jam_settings WHERE event_id=$1::bigint`,
-    [eventId],
-  );
-  return result.rows[0]?.revealed ?? false;
 }
 
 export async function newOpeningTimeWouldBeFuture(
@@ -93,6 +81,19 @@ export async function extendJamEnd(
     [eventId, before.rows[0].previousEnd, newEnd, reason, actorId],
   );
   return { allowed: true, previousEnd: before.rows[0].previousEnd };
+}
+
+export async function listJamExtensionHistory(client: DbClient, eventId: string) {
+  const result = await client.query<Record<string, unknown>>(
+    `SELECT h.id::text AS id,h.previous_end::text AS "previousEnd",h.next_end::text AS "nextEnd",
+            h.reason,h.extended_at::text AS "changedAt",h.actor_user_id AS "actorUserId",
+            COALESCE(NULLIF(up.display_name,''),u.name) AS "actorName"
+     FROM event_jam_extension_history h JOIN "user" u ON u.id=h.actor_user_id
+     LEFT JOIN user_profiles up ON up.user_id=u.id
+     WHERE h.event_id=$1::bigint ORDER BY h.extended_at DESC,h.id DESC`,
+    [eventId],
+  );
+  return result.rows;
 }
 
 export async function listJamMonitoring(client: DbClient, eventId: string) {

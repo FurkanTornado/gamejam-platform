@@ -6,6 +6,7 @@ import { getTeamWorkspace } from "@/lib/teams/workspace-service";
 import { AppError } from "@/lib/errors/app-error";
 import { OrganizerSignInForm } from "@/app/components/organizer-sign-in-form";
 import { TeamWorkspacePanel } from "@/app/components/team-jam-panels";
+import { EventSectionNav } from "@/app/components/event-section-nav";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -22,7 +23,7 @@ export default async function Page({
       <main className="site-shell">
         <section className="management-panel sign-in-panel">
           <h1>Takım çalışma alanına giriş</h1>
-          <OrganizerSignInForm mode="applicant" eventSlug={slug} />
+          <OrganizerSignInForm mode="applicant" eventSlug={slug} section="team" />
         </section>
       </main>
     );
@@ -30,6 +31,7 @@ export default async function Page({
     const data = await getTeamWorkspace(principal, slug, query.teamId);
     return (
       <main className="site-shell">
+        <EventSectionNav slug={slug} eventId={data.eventId} principal={principal} current="team" showApply={false} />
         <nav
           className="editor-links"
           style={{ paddingTop: "20px" }}

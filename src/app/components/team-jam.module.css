@@ -88,6 +88,8 @@
 .panel select {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 10px 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -149,7 +151,16 @@
 }
 .inline label {
   flex: 1;
-  min-width: min(100%, 160px);
+  min-width: min(100%, 140px);
+}
+.reasonField {
+  flex: 1 1 220px;
+  min-width: min(100%, 220px);
+}
+.historyList {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
 }
 .dateField {
   max-width: 360px;
@@ -170,6 +181,13 @@
   font-size: 16px;
 }
 .card p {
+  overflow-wrap: anywhere;
+}
+.panel h2,
+.panel h3,
+.panel p,
+.row,
+.memberList span {
   overflow-wrap: anywhere;
 }
 .row {
@@ -205,6 +223,10 @@
 .moveRow select,
 .moveRow input {
   flex: 1 1 115px;
+}
+.moveRow > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .notice,
 .error {

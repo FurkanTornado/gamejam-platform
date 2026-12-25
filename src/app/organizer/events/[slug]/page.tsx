@@ -1,5 +1,4 @@
 import { notFound, redirect } from 'next/navigation';
-import Link from 'next/link';
 import { headers } from 'next/headers';
 import { AppError } from '@/lib/errors/app-error';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
@@ -64,10 +63,6 @@ export default async function OrganizerEventPage({ params }: PageProps) {
               </span>
             </div>
           </header>
-          <nav className="editor-links" aria-label="Etkinlik çalışma alanları">
-            <Link className="back-link" href={`/organizer/events/${slug}/teams`}>Takım yönetimi</Link>
-            <Link className="back-link" href={`/organizer/events/${slug}/jam`}>Yarışma alanı</Link>
-          </nav>
           <OrganizerEventEditor event={event} />
         </main>
       </>

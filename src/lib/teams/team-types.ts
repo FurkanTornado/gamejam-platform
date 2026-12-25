@@ -13,7 +13,6 @@ export type TeamSettings = {
 export type TeamCandidate = {
   userId: string;
   name: string;
-  email: string;
   category: string | null;
   roleType: TeamRoleType | null;
   roleSource: "application" | "organizer" | "missing";
@@ -28,6 +27,11 @@ export type TeamAssignment = {
 export type CreativeInput = {
   kind: "concept" | "color" | "sentence";
   count: number;
+};
+
+export type CreativeInputEntry = {
+  kind: CreativeInput["kind"];
+  values: string[];
 };
 
 export const TEAM_ROLES: readonly TeamRoleType[] = [
