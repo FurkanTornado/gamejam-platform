@@ -40,47 +40,13 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
   }, [menuOpen]);
 
   const baseEventHref = event ? `/organizer/events/${event.slug}` : null;
-  const navItems: NavItem[] = authenticated
+  const globalNavItems: NavItem[] = authenticated
     ? [
         {
           href: '/organizer/events',
           label: 'Etkinlik listesi',
           active: pathname === '/organizer/events',
         },
-        ...(baseEventHref
-          ? [
-              {
-                href: baseEventHref,
-                label: 'Ayarlar',
-                active: pathname === baseEventHref,
-              },
-              {
-                href: `${baseEventHref}/applications`,
-                label: 'Başvurular',
-                active: pathname === `${baseEventHref}/applications`,
-              },
-              {
-                href: `${baseEventHref}/selection`,
-                label: 'Aday seçimi',
-                active: pathname === `${baseEventHref}/selection`,
-              },
-              {
-                href: `${baseEventHref}/training`,
-                label: 'Eğitimler',
-                active: pathname === `${baseEventHref}/training`,
-              },
-              {
-                href: `${baseEventHref}/payouts`,
-                label: 'Hakedişler',
-                active: pathname === `${baseEventHref}/payouts`,
-              },
-              {
-                href: `${baseEventHref}/preview`,
-                label: 'Ön izleme',
-                active: pathname === `${baseEventHref}/preview`,
-              },
-            ]
-          : []),
         {
           href: '/',
           label: 'Ziyaretçi görünümü',
@@ -96,6 +62,46 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
           externalMark: true,
         },
       ];
+
+  const eventNavItems: NavItem[] =
+    authenticated && baseEventHref
+      ? [
+          {
+            href: baseEventHref,
+            label: 'Ayarlar',
+            active: pathname === baseEventHref,
+          },
+          {
+            href: `${baseEventHref}/applications`,
+            label: 'Başvurular',
+            active: pathname === `${baseEventHref}/applications`,
+          },
+          {
+            href: `${baseEventHref}/selection`,
+            label: 'Aday seçimi',
+            active: pathname === `${baseEventHref}/selection`,
+          },
+          {
+            href: `${baseEventHref}/training`,
+            label: 'Eğitimler',
+            active: pathname === `${baseEventHref}/training`,
+          },
+          {
+            href: `${baseEventHref}/payouts`,
+            label: 'Hakedişler',
+            active: pathname === `${baseEventHref}/payouts`,
+          },
+          {
+            href: `${baseEventHref}/preview`,
+            label: 'Ön izleme',
+            active: pathname === `${baseEventHref}/preview`,
+          },
+        ]
+      : [];
+
+  const navItems: NavItem[] = authenticated
+    ? [globalNavItems[0], ...eventNavItems, globalNavItems[1]]
+    : globalNavItems;
 
   return (
     <>
@@ -119,7 +125,7 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
           </div>
 
           <nav className={styles.primaryNav} aria-label="Organizatör gezinme">
-            {navItems.map((item) => (
+            {globalNavItems.map((item) => (
               <Link
                 key={item.href}
                 className={styles.navLink}
@@ -191,6 +197,23 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
           </nav>
         )}
       </header>
+
+      {eventNavItems.length > 0 && (
+        <nav className={styles.eventNavBar} aria-label="Etkinlik gezinme">
+          <div className={`container ${styles.eventNavInner}`}>
+            {eventNavItems.map((item) => (
+              <Link
+                key={item.href}
+                className={styles.eventNavLink}
+                href={item.href}
+                aria-current={item.active ? 'page' : undefined}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </div>
+        </nav>
+      )}
     </>
   );
 }

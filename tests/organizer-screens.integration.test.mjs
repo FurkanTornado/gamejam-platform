@@ -600,6 +600,11 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
       new RegExp(`/organizer/events/${publishedEvent.slug}/(?:applications|selection|training|payouts|preview)`),
       `${item.path} unauth header must not expose event links`,
     );
+    assert.doesNotMatch(
+      anonHtml,
+      /aria-label="Etkinlik gezinme"/,
+      `${item.path} unauth view must not render event nav bar`,
+    );
 
     const authRes = await fetch(`${baseUrl}${item.path}`, { headers: { cookie: organizerCookie } });
     const authHtml = await authRes.text();
@@ -607,6 +612,7 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
     assert.match(authHtml, /href="#icerik"/);
     assert.match(authHtml, /id="icerik"/);
     assert.match(authHtml, /aria-label="Organizatör gezinme"/);
+    assert.match(authHtml, /aria-label="Etkinlik gezinme"/);
     for (const navLabel of ['Etkinlik listesi', 'Ayarlar', 'Başvurular', 'Aday seçimi', 'Eğitimler', 'Hakedişler', 'Ön izleme']) {
       assert.ok(authHtml.includes(navLabel), `${item.path} header must include ${navLabel}`);
     }

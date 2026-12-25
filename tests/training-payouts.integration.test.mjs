@@ -367,6 +367,32 @@ test('G02/G03 integration: attendance, training materials and payout invariants'
   trainingPanelMod.savePendingQrForTab('event-a','12','synth-qr-code-2');
   assert.deepEqual(trainingPanelMod.consumePendingQrForTab('event-a'),{trainingId:'12',code:'synth-qr-code-2'});
   assert.equal(trainingPanelMod.consumePendingQrForTab('event-a'),null);
+
+  // QR form clearing and network error localization rules:
+  // 1) Connection error ("Failed to fetch") -> friendly Turkish message, code preserved (QR & manual).
+  const netMsg=trainingPanelMod.normalizeClientErrorMessage(new TypeError('Failed to fetch'));
+  assert.doesNotMatch(netMsg,/failed to fetch/i);
+  assert.match(netMsg,/Bağlantı kurulamadı/);
+  assert.equal(trainingPanelMod.shouldClearQrCode('other',true),false);
+  assert.equal(trainingPanelMod.shouldClearQrCode('other',false),false);
+  // 2) 5xx server error -> not treated as invalid/expired, code preserved (QR & manual).
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(500,{code:'INTERNAL',message:'İşlem tamamlanamadı.'}),false);
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(503,{code:'INVALID_TOKEN',message:'QR kodu geçersiz veya yenilenmiş.'}),false);
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(502,null),false);
+  // 3) Expired QR (400 VALIDATION_ERROR) -> cleared only when code came from QR prefill.
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(400,{code:'VALIDATION_ERROR',message:'QR kodunun süresi dolmuştur; yoklama oluşturulmadı.'}),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',true),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',false),false);
+  // 4) Wrong / renewed code (400 INVALID_TOKEN) -> manual typo preserved, QR prefill cleared.
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(400,{code:'INVALID_TOKEN',message:'QR kodu geçersiz veya yenilenmiş.'}),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',false),false);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',true),true);
+  // 5) Successful save -> cleared in both cases.
+  assert.equal(trainingPanelMod.shouldClearQrCode('success',true),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('success',false),true);
+  assert.ok(panel.includes('shouldClearQrCode(outcome, fromQrPrefill)'));
+  assert.ok(panel.includes('isDefinitiveQrInvalidOrExpiredError(response.status, result?.error)'));
+  assert.ok(panel.includes('normalizeClientErrorMessage(e)'));
  });
 
  await t.test('P02 regresyon 1: bozuk/yanlış biçimli PDF isteği 400 döner, 401/403/404 ve beklenmeyen 500 korunur',async()=>{
