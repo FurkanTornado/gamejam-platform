@@ -139,15 +139,33 @@ test('G01 selection and participation enforce event boundaries and concurrency',
       assert.match(r.json.error.message,/doğrulanmalı|doğrulanmalıdır/i);
     }
     assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'submitted');
-    await pool.query("UPDATE event_applications SET application_status='submitted',email_verification_status='verified',verified_email_address=email, email_verified_at=clock_timestamp(),student_status_verification='verified' WHERE id=$1",[id]);
-    const verified=id;
-    for(const decision of ['accepted','waitlisted']) { const blocked=await decide(e,verified,decision); assert.equal(blocked.status,409); assert.match(blocked.json.error.message,/önce adayı puanlayın/i); }
     ok(await decide(e,id,'rejected','Synthetic rejection'));
     assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'rejected');
     for(const [suffix,status] of [['review','under_review'],['waitlisted','waitlisted']]) {
       const eligible=await application(e,suffix==='review'?a:b,'gate-'+suffix,false,status);
       assert.equal((await action(e,org,{action:'evaluate',id:eligible,scores:{general:71},note:'Synthetic review'})).status,200);
     }
+  });
+  await t.test('submitted verified unscored applications require scoring before acceptance or waitlist',async()=>{
+    const e=await event('submitted-verified-gates');
+    const rejectId=await application(e,outsider,'ver-reject',false,'submitted');
+    await pool.query("UPDATE event_applications SET application_status='submitted',email_verification_status='verified',verified_email_address=university_email,email_verified_at=clock_timestamp(),student_status_verification='verified',student_status_reviewed_at=clock_timestamp() WHERE id=$1",[rejectId]);
+    for(const decision of ['accepted','waitlisted']) {
+      const blocked=await decide(e,rejectId,decision);
+      assert.equal(blocked.status,409);
+      assert.match(blocked.json.error.message,/önce adayı puanlayın/i);
+    }
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[rejectId])).rows[0].application_status,'submitted');
+    ok(await decide(e,rejectId,'rejected','Synthetic verified unscored rejection'));
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[rejectId])).rows[0].application_status,'rejected');
+    const scoreId=await application(e,a,'ver-score',true,'submitted');
+    for(const decision of ['accepted','waitlisted']) {
+      const blocked=await decide(e,scoreId,decision);
+      assert.equal(blocked.status,409);
+      assert.match(blocked.json.error.message,/önce adayı puanlayın/i);
+    }
+    ok(await action(e,org,{action:'evaluate',id:scoreId,scores:{general:82},note:'Verified scoring'}));
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[scoreId])).rows[0].application_status,'under_review');
   });
   await t.test('equal selection scores use numeric application ids in lists, invitations, and CSV',async()=>{
     const e=await event('numeric-order',2);
@@ -187,7 +205,28 @@ test('G01 selection and participation enforce event boundaries and concurrency',
       if(cell!==''||row.length){row.push(cell);rows.push(row);}
       return rows;
     };
-    const e=await event('csv-dialects',4), names=['ad;=1+1;son \"tırnak\"','ad,=1+1','=TOPLA(1;2)','ad\r\n=1+1\r\nson'];
+    const assertNoFormulaCells=(text,label)=>{
+      for(const delimiter of [';',',']) {
+        for(const row of parse(text,delimiter)) {
+          for(const cell of row) {
+            assert.doesNotMatch(cell,/^[\s\u0000-\u001f\u007f-\u009f]*[=+@-]/,`${label} (${delimiter}): ${JSON.stringify(cell)}`);
+          }
+        }
+      }
+      // Also parse unescaped cell contents by both delimiters (Excel/Calc split after quote stripping).
+      for(const row of parse(text,';')) {
+        for(const cell of row) {
+          for(const delimiter of [';',',']) {
+            for(const innerRow of parse(cell,delimiter)) {
+              for(const innerCell of innerRow) {
+                assert.doesNotMatch(innerCell,/^[\s\u0000-\u001f\u007f-\u009f]*[=+@-]/,`${label} inner (${delimiter}): ${JSON.stringify(innerCell)}`);
+              }
+            }
+          }
+        }
+      }
+    };
+    const e=await event('csv-dialects',4), names=['ad;=1+1;son "tırnak"','ad,=1+1','=TOPLA(1;2)','ad\r\n=1+1\r\nson'];
     const ids=[];
     for(let i=0;i<names.length;i++) ids.push(await application(e,[a,b,second,outsider][i],'csv-safe-'+i));
     await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[0],names[0]]);
@@ -202,14 +241,34 @@ test('G01 selection and participation enforce event boundaries and concurrency',
     assert.deepEqual(parse(rawText,';').slice(1).map(row=>row[1]),[
       "ad;'=1+1;son \"tırnak\"","ad,'=1+1","'=TOPLA(1;2)","ad\r\n'=1+1\r\nson"]);
     const rows=parse(rawText,';');
-    for(const row of rows) for(const cell of row) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    assertNoFormulaCells(rawText,'csv-dialects export');
     const commaText=rows.map(row=>row.map(cell=>services.selection.csvCell(cell)).join(',')).join('\r\n');
     const commaRows=parse(commaText,',');
     assert.deepEqual(commaRows.map(row=>row[1]),rows.map(row=>row[1]));
-    for(const row of commaRows) for(const cell of row) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
-    for(const name of ['ad,\"=1+1','ad,\"\"=1+1','ad, \"=1+1','ad;\"=1+1;son','ad;=1+1;son','=2+2','ad\r\n=1+1']) {
-      const safe=services.selection.csvCell(name);
-      for(const delimiter of [',',';']) for(const cell of parse(safe,delimiter)[0]) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    assertNoFormulaCells(commaText,'csv-dialects comma');
+    const quoteBatches=[
+      ['ad," =1+1','ad,"=1+1','ad,""=1+1','ad, "=1+1'],
+      ['ad," "=1+1','ad;"=1+1;son','=2+2','ad\r\n" =1+1'],
+      ['ad, \x01"\x02 =1+1','ad,"\t=1+1','Ayşe Yılmaz-Demir','ad\n" +2'],
+    ];
+    for(let batchIndex=0;batchIndex<quoteBatches.length;batchIndex++) {
+      const qe=await event('csv-quotes-'+batchIndex,4);
+      const batch=quoteBatches[batchIndex];
+      const qids=[];
+      for(let i=0;i<batch.length;i++) {
+        const qid=await application(qe,[a,b,second,outsider][i],'csv-q-'+batchIndex+'-'+i);
+        await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[qid,batch[i]]);
+        qids.push(qid);
+        ok(await decide(qe,qid,'waitlisted'));
+      }
+      const qraw=await fetch(base+qe.path+'/export',{headers:{origin:base,cookie:org.cookie}});
+      assert.equal(qraw.status,200);
+      const qText=new TextDecoder('utf-8',{ignoreBOM:true}).decode(await qraw.arrayBuffer());
+      assert.ok(qText.startsWith('\uFEFF'));
+      assertNoFormulaCells(qText,'csv-quotes-'+batchIndex);
+      if(batch.includes('Ayşe Yılmaz-Demir')) {
+        assert.ok(parse(qText,';').slice(1).map(row=>row[1]).includes('Ayşe Yılmaz-Demir'));
+      }
     }
     assert.ok(response.text.includes('tırnak'));
     assert.ok(!response.text.includes('private'));

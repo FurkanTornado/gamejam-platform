@@ -27,6 +27,15 @@ export function SelectionPanel({slug}:{slug:string}) {
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
   const requestLock = useRef(false);
+  const pendingFocus = useRef<{cardId:string;action:string}|null>(null);
+  useEffect(()=>{
+    if(busy || !pendingFocus.current) return;
+    const {cardId,action}=pendingFocus.current;
+    pendingFocus.current=null;
+    const card=[...document.querySelectorAll<HTMLElement>('[data-selection-card]')]
+      .find(item=>item.dataset.selectionCard===cardId);
+    card?.querySelector<HTMLElement>('[data-selection-focus="'+action+'"]')?.focus();
+  },[busy,result]);
   useEffect(()=>{
     let active = true;
     setLoading(true);
@@ -65,12 +74,8 @@ export function SelectionPanel({slug}:{slug:string}) {
       if(cardId) setCardMessages(old=>({...old,[cardId]:{error}})); else setError(error);
     }
     finally {
+      if(cardId && action) pendingFocus.current={cardId,action};
       setBusy(false);
-      if(cardId && action) requestAnimationFrame(()=>{
-        const card=[...document.querySelectorAll<HTMLElement>('[data-selection-card]')]
-          .find(item=>item.dataset.selectionCard===cardId);
-        card?.querySelector<HTMLElement>('[data-selection-focus="'+action+'"]')?.focus();
-      });
       requestLock.current=false;
     }
   },[endpoint]);
@@ -117,7 +122,12 @@ export function SelectionPanel({slug}:{slug:string}) {
           const scores=Object.fromEntries(result.settings.criteria.map(c=>[c.key,Number(f.get(c.key))]));
           void post({action:'evaluate',id:row.id,scores,note:f.get('note')},endpoint,row.id);}}
         onDecision={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
-          void post({action:'decide',id:row.id,decision:f.get('decision'),reason:f.get('reason')},endpoint,row.id);}} />)}
+          const decision=String(f.get('decision') ?? '');
+          if(decision!=='accepted' && decision!=='waitlisted' && decision!=='rejected') {
+            setCardMessages(old=>({...old,[row.id]:{error:'Lütfen önce bir karar seçin.'}}));
+            return;
+          }
+          void post({action:'decide',id:row.id,decision,reason:f.get('reason')},endpoint,row.id);}} />)}
       <button disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>Önceki</button>
       <span> Sayfa {page} </span>
       <button disabled={page*20>=result.count||loading} onClick={()=>setPage(p=>p+1)}>Sonraki</button>

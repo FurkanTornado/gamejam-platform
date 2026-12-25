@@ -61,7 +61,14 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
     (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified');
   const scoringRequired=row.applicationStatus==='submitted' && !verificationBlocked;
   const [decision,setDecision]=useState('');
-  useEffect(()=>setDecision(''),[row.applicationStatus]);
+  const [decisionError,setDecisionError]=useState('');
+  const allowedDecisions=new Set<string>(['rejected']);
+  if(!verificationBlocked && !scoringRequired) {
+    allowedDecisions.add('accepted');
+    if(row.applicationStatus!=='waitlisted') allowedDecisions.add('waitlisted');
+  }
+  const selectedDecision=allowedDecisions.has(decision)?decision:'';
+  useEffect(()=>{setDecision('');setDecisionError('');},[row.applicationStatus]);
   return <article className={'management-panel '+styles.panel} data-selection-card={row.id}>
     <h3>{row.fullName} · #{row.id}</h3>
     <p>{row.category} · {row.classYear}. sınıf · {row.department} · {selectionLabel(row.applicationStatus)}</p>
@@ -87,11 +94,23 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
         onChange={e=>onDraftChange({note:e.target.value})} /></label>
       <button className="hero-cta" data-selection-focus="evaluate" disabled={busy || verificationBlocked}>Puanı kaydet</button>
     </form></>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
-      <label>Karar<select name="decision" value={decision} required onChange={e=>setDecision(e.target.value)}>
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={e=>{
+      const domValue=String(new FormData(e.currentTarget).get('decision') ?? '');
+      if(!selectedDecision || !allowedDecisions.has(domValue) || domValue!==selectedDecision) {
+        e.preventDefault();
+        if(domValue!==selectedDecision) setDecision('');
+        setDecisionError('Lütfen önce bir karar seçin.');
+        return;
+      }
+      setDecisionError('');
+      onDecision(e);
+    }}>
+      <label>Karar<select name="decision" value={selectedDecision} required onChange={e=>{setDecision(e.target.value);setDecisionError('');}}>
+        <option value="">Karar seçin</option>
         <option value="accepted" disabled={verificationBlocked||scoringRequired}>{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>
         {row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={verificationBlocked||scoringRequired}>Yedek</option>}
         <option value="rejected">Reddet</option></select></label>
+      {decisionError && <p className={styles.cardFeedback} role="alert">{decisionError}</p>}
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} value={draft?.reason ?? ''}
         onChange={e=>onDraftChange({reason:e.target.value})} /></label>
       <button className="hero-cta" data-selection-focus="decide" disabled={busy}>Kararı kaydet</button>

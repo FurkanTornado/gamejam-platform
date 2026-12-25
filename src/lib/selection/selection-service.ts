@@ -290,8 +290,7 @@ export function csvCell(value: string | number) {
   for(let i=0;i<chars.length;i++) {
     if(i>0 && ![',',';','\r','\n'].includes(chars[i-1])) continue;
     let j=i;
-    while(j<chars.length && /[\s\u0000-\u001f]/.test(chars[j])) j++;
-    if(chars[j]==='"') j++;
+    while(j<chars.length && /[\s\u0000-\u001f\u007f-\u009f"]/.test(chars[j])) j++;
     if(j<chars.length && isFormula(chars[j])) { chars.splice(j,0,"'"); i=j; }
   }
   return '"' + chars.join('').replaceAll('"','""') + '"';
