@@ -341,6 +341,32 @@ test('G02/G03 integration: attendance, training materials and payout invariants'
   assert.equal(panel.includes('localStorage'),false);
   assert.equal(panel.includes('sessionStorage'),false);
   assert.equal(panel.includes('console.log'),false);
+  // In-tab QR state helpers: single-use and strictly scoped to the event slug.
+  const req=createRequire(import.meta.url), Mod=req('node:module'), swc=req('next/dist/build/swc');
+  const prevTsx=Mod._extensions['.tsx'], prevCss=Mod._extensions['.css'];
+  let trainingPanelMod;
+  try{
+   Mod._extensions['.tsx']=(m,f)=>{
+    const {code}=swc.transformSync(readFileSync(f,'utf8'),{jsc:{parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}},target:'es2022'},module:{type:'commonjs'}});
+    m._compile(code,f);
+   };
+   Mod._extensions['.css']=(m)=>{m.exports=new Proxy({},{get:(_,p)=>String(p)});};
+   trainingPanelMod=req(join(root,'src/app/components/training-panel.tsx'));
+  }finally{
+   if(prevTsx)Mod._extensions['.tsx']=prevTsx;else delete Mod._extensions['.tsx'];
+   if(prevCss)Mod._extensions['.css']=prevCss;else delete Mod._extensions['.css'];
+  }
+  trainingPanelMod.clearPendingQrForTab();
+  trainingPanelMod.savePendingQrForTab('event-a','12','synth-qr-code');
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-a'),true);
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-b'),false);
+  // Wrong event does not receive the code and clears it.
+  assert.equal(trainingPanelMod.consumePendingQrForTab('event-b'),null);
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-a'),false);
+  // Matching event consumes once.
+  trainingPanelMod.savePendingQrForTab('event-a','12','synth-qr-code-2');
+  assert.deepEqual(trainingPanelMod.consumePendingQrForTab('event-a'),{trainingId:'12',code:'synth-qr-code-2'});
+  assert.equal(trainingPanelMod.consumePendingQrForTab('event-a'),null);
  });
 
  await t.test('P02 regresyon 1: bozuk/yanlış biçimli PDF isteği 400 döner, 401/403/404 ve beklenmeyen 500 korunur',async()=>{

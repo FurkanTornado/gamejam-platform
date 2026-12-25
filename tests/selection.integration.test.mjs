@@ -145,6 +145,247 @@ test('SelectionPanel clears only submitted unchanged decision reason',()=>{
   assert.equal(preserved['1'].reason,'Eski gerekçe\nİkinci satır');
 });
 
+test('SelectionPanel real decision flow clears reason and drops stale list/card notices',async()=>{
+  // Minimal hook harness that executes the real SelectionPanel component without extra packages.
+  const require=createRequire(import.meta.url), Module=require('node:module');
+  const swc=require('next/dist/build/swc'), resolve=Module._resolveFilename, load=Module._load;
+  const oldTs=Module._extensions['.ts'], oldTsx=Module._extensions['.tsx'], oldCss=Module._extensions['.css'];
+  const stateSlots=[]; const refSlots=[]; const effects=[];
+  let hookIdx=0; let refIdx=0; let effIdx=0;
+  const realReact=require('react');
+  const reactStub={
+    ...realReact,
+    useState(init){
+      const i=hookIdx++;
+      if(!(i in stateSlots)) stateSlots[i]=typeof init==='function'?init():init;
+      const setState=(next)=>{
+        stateSlots[i]=typeof next==='function'?next(stateSlots[i]):next;
+      };
+      return [stateSlots[i],setState];
+    },
+    useRef(init){
+      const i=refIdx++;
+      if(!(i in refSlots)) refSlots[i]={current:init};
+      return refSlots[i];
+    },
+    useCallback(fn){return fn;},
+    useEffect(fn,deps){
+      const i=effIdx++;
+      const prev=effects[i];
+      const changed=!prev || !deps || deps.length!==prev.deps.length || deps.some((d,k)=>!Object.is(d,prev.deps[k]));
+      if(changed) effects[i]={fn,deps,pending:true};
+    },
+  };
+  let PanelComponent;
+  const origFetch=globalThis.fetch;
+  const origFormData=globalThis.FormData;
+  const origDocument=globalThis.document;
+  globalThis.document={
+    querySelector:()=>null,
+    querySelectorAll:()=>[],
+  };
+  try {
+    Module._resolveFilename=function(spec,...args){
+      return resolve.call(this,spec.startsWith('@/')?join(root,'src',spec.slice(2)):spec,...args);
+    };
+    Module._load=function(request,parent,isMain){
+      if(request==='react') return reactStub;
+      return load.call(this,request,parent,isMain);
+    };
+    Module._extensions['.ts']=(m,f)=>{
+      const {code}=swc.transformSync(readFileSync(f,'utf8'),{jsc:{parser:{syntax:'typescript'},target:'es2022'},module:{type:'commonjs'}});
+      m._compile(code,f);
+    };
+    Module._extensions['.tsx']=(m,f)=>{
+      const {code}=swc.transformSync(readFileSync(f,'utf8'),{jsc:{parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}},target:'es2022'},module:{type:'commonjs'}});
+      m._compile(code,f);
+    };
+    Module._extensions['.css']=(m)=>{m.exports=new Proxy({},{get:(_,p)=>String(p)});};
+    delete require.cache[join(root,'src/app/components/selection-panel.tsx')];
+    PanelComponent=require(join(root,'src/app/components/selection-panel.tsx')).SelectionPanel;
+  } finally {
+    Module._resolveFilename=resolve; Module._load=load;
+    if(oldTs)Module._extensions['.ts']=oldTs; else delete Module._extensions['.ts'];
+    if(oldTsx)Module._extensions['.tsx']=oldTsx; else delete Module._extensions['.tsx'];
+    if(oldCss)Module._extensions['.css']=oldCss; else delete Module._extensions['.css'];
+  }
+
+  const row22={id:'22',fullName:'Synthetic Candidate',category:'Test',classYear:2,department:'Bilgisayar',
+    applicationStatus:'waitlisted',emailVerificationStatus:'verified',studentStatusVerification:'verified',
+    isOwn:false,total:80,weightedScore:80,classBonus:0,rejectionBonus:0,reviewerCount:1,
+    previousRejections:[],portfolioUrl:null,githubUrl:null,githubStatus:null,myScores:{general:80},myNote:''};
+  const settings={criteria:[{key:'general',label:'Genel',weight:1}],classPriority:0,rejectionPriority:0,responseDeadline:'2027-01-01T12:00:00.000Z'};
+  let currentRows=[row22];
+  const postedBodies=[];
+  globalThis.FormData=class MockFormData{
+    constructor(form){this.data=form._entries ?? [];}
+    get(k){const found=this.data.find(([key])=>key===k);return found?found[1]:null;}
+    entries(){return this.data[Symbol.iterator]();}
+  };
+  globalThis.fetch=async(url,init)=>{
+    if(init?.method==='POST'){
+      const body=JSON.parse(init.body);
+      postedBodies.push({url,body});
+      return {ok:true,json:async()=>({ok:true})};
+    }
+    if(String(url).includes('outbox=1')) return {ok:true,json:async()=>({messages:[]})};
+    if(String(url).includes('documents=')) return {ok:true,json:async()=>({documents:[]})};
+    return {ok:true,json:async()=>({rows:currentRows,count:currentRows.length,settings,criteriaLocked:false,categories:['Test']})};
+  };
+
+  function collect(node,out=[]){
+    if(!node || typeof node!=='object') return out;
+    if(Array.isArray(node)){for(const item of node) collect(item,out);return out;}
+    out.push(node);
+    if(node.props?.children) collect(node.props.children,out);
+    return out;
+  }
+  async function render(){
+    hookIdx=0;refIdx=0;effIdx=0;
+    const tree=PanelComponent({slug:'synthetic-event'});
+    for(const eff of effects){
+      if(eff?.pending){eff.pending=false;eff.fn();}
+    }
+    await delay(10);
+    return tree;
+  }
+  async function settle(rounds=3){
+    let tree;
+    for(let i=0;i<rounds;i++) tree=await render();
+    return tree;
+  }
+  function findCard(tree){
+    return collect(tree).find(el=>el.props && 'onDecision' in el.props);
+  }
+  function findListNotice(tree){
+    return collect(tree).find(el=>el.props && 'data-selection-list-notice' in el.props);
+  }
+
+  try {
+    let tree=await settle();
+    let card=findCard(tree);
+    assert.ok(card,'SelectionCard must be rendered');
+
+    // A: Real decision flow clears draft reason after successful decision.
+    card.props.onDraftChange({reason:'Sıra dışı gerekçe'});
+    tree=await render();
+    card=findCard(tree);
+    assert.equal(card.props.draft?.reason,'Sıra dışı gerekçe');
+
+    // Decision removes #22 from current filtered rows.
+    currentRows=[];
+    card.props.onDecision({
+      preventDefault(){},
+      currentTarget:{_entries:[['decision','rejected']]},
+    });
+    tree=await settle();
+    assert.equal(postedBodies[0].body.action,'decide');
+    assert.equal(postedBodies[0].body.reason,'Sıra dışı gerekçe');
+    assert.ok(findListNotice(tree),'listNotice must appear when #22 leaves filtered list');
+
+    // Switch filter back to Tümü containing #22: reason must be cleared AND stale card notice must NOT return.
+    const filterForm=collect(tree).find(el=>el.props && el.props.categories && 'onSubmit' in el.props && !('settings' in el.props));
+    assert.ok(filterForm,'SelectionFiltersForm must be rendered');
+    currentRows=[{...row22,applicationStatus:'rejected'}];
+    filterForm.props.onSubmit({preventDefault(){},currentTarget:{_entries:[]}});
+    tree=await settle();
+    card=findCard(tree);
+    assert.equal(card.props.draft?.reason,undefined,'real decision flow must clear draft reason');
+    assert.equal(card.props.message,undefined,'stale card notice must not reappear after changing filter back');
+    assert.equal(findListNotice(tree),undefined,'listNotice must be cleared on filter change');
+
+    // B: List notice cleared on documents, settings, outbox dispatch, and waitlist invite.
+    const triggerRejectOut=async()=>{
+      currentRows=[row22];
+      filterForm.props.onSubmit({preventDefault(){},currentTarget:{_entries:[['status','waitlisted']]}});
+      tree=await settle();
+      currentRows=[];
+      findCard(tree).props.onDecision({preventDefault(){},currentTarget:{_entries:[['decision','rejected']]}});
+      tree=await settle();
+      assert.ok(findListNotice(tree),'listNotice should be visible before follow-up action');
+    };
+
+    // 1. Settings save clears listNotice.
+    await triggerRejectOut();
+    const settingsForm=collect(tree).find(el=>el.props && 'settings' in el.props && 'onSubmit' in el.props);
+    settingsForm.props.onSubmit({
+      preventDefault(){},
+      currentTarget:{_entries:[
+        ['criteria',JSON.stringify(settings.criteria)],
+        ['classPriority','0'],
+        ['rejectionPriority','0'],
+        ['deadline','2027-01-01T15:00'],
+      ]},
+    });
+    tree=await settle();
+    assert.equal(findListNotice(tree),undefined,'listNotice must be cleared after settings save');
+
+    // 2. Local outbox dispatch clears listNotice.
+    await triggerRejectOut();
+    const dispatchBtn=collect(tree).find(el=>el.type==='button' && el.props?.children==='Yerel teslimi çalıştır');
+    dispatchBtn.props.onClick();
+    tree=await settle();
+    assert.equal(findListNotice(tree),undefined,'listNotice must be cleared after outbox dispatch');
+
+    // 3. Invite next waitlist clears listNotice.
+    await triggerRejectOut();
+    const inviteForm=collect(tree).find(el=>el.type==='form' && typeof el.props?.onSubmit==='function');
+    inviteForm.props.onSubmit({preventDefault(){},currentTarget:{_entries:[['category','Test']]}});
+    tree=await settle();
+    assert.equal(findListNotice(tree),undefined,'listNotice must be cleared after waitlist invite');
+
+    // 4. Documents fetch clears listNotice (keep a second card #23 visible while #22 leaves).
+    const row23={...row22,id:'23',fullName:'Other Candidate'};
+    currentRows=[row22,row23];
+    filterForm.props.onSubmit({preventDefault(){},currentTarget:{_entries:[['status','waitlisted']]}});
+    tree=await settle();
+    currentRows=[row23];
+    findCard(tree).props.onDecision({preventDefault(){},currentTarget:{_entries:[['decision','rejected']]}});
+    tree=await settle();
+    assert.ok(findListNotice(tree),'listNotice should be visible before documents fetch');
+    findCard(tree).props.onDocuments();
+    tree=await settle();
+    assert.equal(findListNotice(tree),undefined,'listNotice must be cleared after documents fetch');
+  } finally {
+    globalThis.fetch=origFetch;
+    globalThis.FormData=origFormData;
+    if(origDocument===undefined) delete globalThis.document;
+    else globalThis.document=origDocument;
+  }
+});
+
+test('SelectionCard exposes focus targets, accessible feedback, and reduced-motion error scroll',()=>{
+  const services=loadServices();
+  const { SelectionCard } = services.selectionView;
+  const settings={criteria:[{key:'general',label:'Genel',weight:1}],classPriority:0,rejectionPriority:0,responseDeadline:'2027-01-01T12:00:00.000Z'};
+  const row={id:'1',fullName:'Synthetic Candidate',category:'Test',classYear:2,department:'Bilgisayar',
+    applicationStatus:'under_review',emailVerificationStatus:'verified',studentStatusVerification:'verified',
+    isOwn:false,total:80,weightedScore:80,classBonus:0,rejectionBonus:0,reviewerCount:1,
+    previousRejections:[],portfolioUrl:null,githubUrl:null,githubStatus:null,myScores:{},myNote:''};
+  const html=renderToStaticMarkup(createElement(SelectionCard,{
+    slug:'synthetic-event',row,settings,busy:false,message:{notice:'İşlem kaydedildi.',action:'decide'},
+    onEvaluate:()=>{},onDecision:()=>{},onDocuments:()=>{},onGithub:()=>{},onDraftChange:()=>{},
+  }));
+  assert.match(html,/data-selection-focus="documents"/);
+  assert.match(html,/data-selection-focus="github"/);
+  assert.match(html,/data-selection-focus="decide"/);
+  assert.match(html,/data-selection-card-feedback="decide"[^>]*>İşlem kaydedildi\.</);
+
+  // Accepted card hides decision form but keeps focusable fallback result message.
+  const acceptedHtml=renderToStaticMarkup(createElement(SelectionCard,{
+    slug:'synthetic-event',row:{...row,applicationStatus:'accepted'},settings,busy:false,
+    message:{notice:'İşlem kaydedildi.',action:'decide'},
+    onEvaluate:()=>{},onDecision:()=>{},onDocuments:()=>{},onGithub:()=>{},onDraftChange:()=>{},
+  }));
+  assert.doesNotMatch(acceptedHtml,/data-selection-focus="decide"/);
+  assert.match(acceptedHtml,/tabindex="-1"[^>]*data-selection-card-feedback="decide"/i);
+
+  const viewSrc=readFileSync(join(root,'src/app/components/selection-view.tsx'),'utf8');
+  assert.match(viewSrc,/getBoundingClientRect\(\)/);
+  assert.match(viewSrc,/prefers-reduced-motion: reduce/);
+  assert.match(viewSrc,/scrollIntoView\(\{behavior:reduced\?'auto':'smooth',block:'nearest'\}\)/);
+});
+
 test('Istanbul registration day changes at local midnight',async t=>{
   for(const [instant,expected] of [
     ['2026-12-23T20:59:00Z','2026-12-23'],

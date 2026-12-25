@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type FormEventHandler } from 'react';
+import { useEffect, useRef, useState, type FormEventHandler } from 'react';
 import type { SelectionRow, SelectionSettings, Criterion } from '@/lib/selection/selection-types';
 import type { ApplicationDocumentMetadata } from '@/lib/applications/types';
 import { istanbulLocalInput, formatIstanbulDeadline } from '@/lib/selection/selection-time';
@@ -55,7 +55,7 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
   slug:string;row:SelectionRow;settings:SelectionSettings;documents?:ApplicationDocumentMetadata[];onEvaluate:Submit;onDecision:Submit;
   onDocuments:()=>void;onGithub:()=>void;busy:boolean;draft?:{scores?:Record<string,string>;note?:string;reason?:string};
   onDraftChange:(patch:{scores?:Record<string,string>;note?:string;reason?:string})=>void;
-  message?:{notice?:string;error?:string;action?:'documents'|'github'|'evaluate'|'decide'};
+  message?:{notice?:string;error?:string;action?:'documents'|'github'|'evaluate'|'decide';seq?:number};
 }) {
   const verificationBlocked=row.applicationStatus==='submitted' &&
     (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified');
@@ -63,6 +63,8 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
   const canAct=!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus);
   const [decision,setDecision]=useState('');
   const [decisionError,setDecisionError]=useState('');
+  const [decisionErrorSeq,setDecisionErrorSeq]=useState(0);
+  const errorFeedbackRef=useRef<HTMLParagraphElement|null>(null);
   const allowedDecisions=new Set<string>(['rejected']);
   if(!verificationBlocked && !scoringRequired) {
     allowedDecisions.add('accepted');
@@ -70,10 +72,25 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
   }
   const selectedDecision=allowedDecisions.has(decision)?decision:'';
   useEffect(()=>{setDecision('');setDecisionError('');},[row.applicationStatus]);
+  const activeErrorText=decisionError || message?.error || '';
+  const activeErrorTrigger=decisionError ? `local:${decisionErrorSeq}` : message?.error ? `remote:${message.seq ?? ''}:${message.error}` : '';
+  useEffect(()=>{
+    if(!activeErrorText) return;
+    const el=errorFeedbackRef.current;
+    if(!el) return;
+    const rect=el.getBoundingClientRect();
+    const inView=rect.top>=0 && rect.bottom<=window.innerHeight;
+    if(!inView) {
+      const reduced=
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.motion==='reduced';
+      el.scrollIntoView({behavior:reduced?'auto':'smooth',block:'nearest'});
+    }
+  },[activeErrorText,activeErrorTrigger]);
   const renderFeedback=(action:'documents'|'github'|'evaluate'|'decide')=>{
     if(message?.action!==action) return null;
-    if(message.error) return <p className={styles.cardFeedback} role="alert">{message.error}</p>;
-    if(message.notice) return <p className={styles.cardFeedback} role="status">{message.notice}</p>;
+    if(message.error) return <p ref={errorFeedbackRef} className={`${styles.cardFeedback} ${styles.cardFeedbackError}`} role="alert" tabIndex={-1} data-selection-card-feedback={action}>{message.error}</p>;
+    if(message.notice) return <p className={styles.cardFeedback} role="status" tabIndex={-1} data-selection-card-feedback={action}>{message.notice}</p>;
     return null;
   };
   const showFallbackFeedback=Boolean(
@@ -92,15 +109,15 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
     <p>Önceki retler {row.previousRejections.map(r=>r.name+' '+r.year).join(', ') || 'Yok'}</p>
     {row.portfolioUrl && <p><a className="nav-link" href={row.portfolioUrl} target="_blank" rel="noreferrer">Portfolyo</a></p>}
     {row.githubUrl && <p><a className="nav-link" href={row.githubUrl} target="_blank" rel="noreferrer">GitHub bağlantısı</a></p>}
-    <button type="button" onClick={onDocuments} disabled={busy}>Belgeleri göster</button>
+    <button type="button" data-selection-focus="documents" onClick={onDocuments} disabled={busy}>Belgeleri göster</button>
     {renderFeedback('documents')}
     {documents && (documents.length ? <ul>{documents.map(d=><li key={d.id}>{d.accessible ?
       <a className="nav-link" href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{selectionLabel(d.documentKind)}</a> : selectionLabel(d.documentKind)+' · '+selectionLabel(d.scanStatus)}</li>)}</ul> : <p>Belge yok.</p>)}
-    {!row.isOwn && <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
+    {!row.isOwn && <button type="button" data-selection-focus="github" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
     {!row.isOwn && renderFeedback('github')}
     {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
-    {showFallbackFeedback && message?.error && <p className={styles.cardFeedback} role="alert">{message.error}</p>}
-    {showFallbackFeedback && message?.notice && <p className={styles.cardFeedback} role="status">{message.notice}</p>}
+    {showFallbackFeedback && message?.error && <p ref={errorFeedbackRef} className={`${styles.cardFeedback} ${styles.cardFeedbackError}`} role="alert" tabIndex={-1} data-selection-card-feedback={message.action ?? 'fallback'}>{message.error}</p>}
+    {showFallbackFeedback && message?.notice && <p className={styles.cardFeedback} role="status" tabIndex={-1} data-selection-card-feedback={message.action ?? 'fallback'}>{message.notice}</p>}
     {canAct && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}{scoringRequired && <p role="note">Kabul veya yedek kararı için önce adayı puanlayın. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
       {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any"
@@ -117,6 +134,7 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
         e.preventDefault();
         if(domValue!==selectedDecision) setDecision('');
         setDecisionError('Lütfen önce bir karar seçin.');
+        setDecisionErrorSeq(n=>n+1);
         return;
       }
       setDecisionError('');
@@ -130,7 +148,7 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} value={draft?.reason ?? ''}
         onChange={e=>onDraftChange({reason:e.target.value})} /></label>
       <button className="hero-cta" data-selection-focus="decide" disabled={busy}>Kararı kaydet</button>
-      {decisionError && <p className={styles.cardFeedback} role="alert">{decisionError}</p>}
+      {decisionError && <p ref={errorFeedbackRef} className={`${styles.cardFeedback} ${styles.cardFeedbackError}`} role="alert" tabIndex={-1} data-selection-card-feedback="decide">{decisionError}</p>}
       {renderFeedback('decide')}
     </form>}
   </article>;

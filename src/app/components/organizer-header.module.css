@@ -76,9 +76,9 @@
 
 .navLink {
   position: relative;
-  padding: 8px 11px;
+  padding: 8px 9px;
   border-radius: var(--radius-xs);
-  font-size: 0.89rem;
+  font-size: 0.86rem;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
@@ -215,13 +215,13 @@
   font-weight: 600;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1320px) {
   .areaTag {
     display: none;
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1180px) {
   .primaryNav {
     display: none;
   }

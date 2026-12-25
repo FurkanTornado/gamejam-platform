@@ -95,6 +95,34 @@ const initialMonth = (sessions: Array<Record<string, any>>) => {
   return `${year}-${month}`;
 };
 
+type PendingQrEntry = {
+  slug: string;
+  trainingId: string;
+  code: string;
+};
+
+let pendingQrInTab: PendingQrEntry | null = null;
+
+export function savePendingQrForTab(slug: string, trainingId: string, code: string): void {
+  pendingQrInTab = { slug, trainingId, code };
+}
+
+export function consumePendingQrForTab(slug: string): { trainingId: string; code: string } | null {
+  const entry = pendingQrInTab;
+  if (!entry) return null;
+  pendingQrInTab = null;
+  if (entry.slug !== slug) return null;
+  return { trainingId: entry.trainingId, code: entry.code };
+}
+
+export function clearPendingQrForTab(): void {
+  pendingQrInTab = null;
+}
+
+export function hasPendingQrForTab(slug: string): boolean {
+  return Boolean(pendingQrInTab && pendingQrInTab.slug === slug);
+}
+
 function clearHashFromAddressBar() {
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
 }
@@ -116,28 +144,49 @@ function readQrFragment(): { trainingId: string; code: string } | 'invalid' | nu
   return { trainingId, code };
 }
 
-export function TrainingSignInNotice() {
-  const [hadQrFragment, setHadQrFragment] = useState(false);
+export function TrainingSignInNotice({ slug }: { slug: string }) {
+  const [noticeState, setNoticeState] = useState<'none' | 'saved' | 'invalid'>('none');
 
   useEffect(() => {
     const consumeHash = () => {
       const parsed = readQrFragment();
-      if (parsed !== null) {
-        setHadQrFragment(true);
+      if (parsed === 'invalid') {
+        clearPendingQrForTab();
+        setNoticeState('invalid');
+        return;
+      }
+      if (parsed) {
+        savePendingQrForTab(slug, parsed.trainingId, parsed.code);
+        setNoticeState('saved');
+        return;
+      }
+      if (hasPendingQrForTab(slug)) {
+        setNoticeState('saved');
+      } else {
+        clearPendingQrForTab();
+        setNoticeState('none');
       }
     };
     consumeHash();
     window.addEventListener('hashchange', consumeHash);
     return () => window.removeEventListener('hashchange', consumeHash);
-  }, []);
+  }, [slug]);
 
-  if (!hadQrFragment) return null;
+  if (noticeState === 'invalid') {
+    return (
+      <p className={styles.error} role="alert">
+        QR bağlantısı geçersiz veya eksik. Giriş yaptıktan sonra kodu elle girebilirsiniz.
+      </p>
+    );
+  }
+
+  if (noticeState !== 'saved') return null;
 
   return (
     <p className={styles.notice} role="status">
-      QR yoklama kodu algılandı ve güvenlik için adres çubuğundan temizlendi. Ortak giriş ekranı
-      girişten sonra başvuru sayfasına yönlendirdiği için, giriş yaptıktan sonra lütfen QR kodunu
-      yeniden okutun.
+      QR yoklama kodu bu sekmede geçici olarak tutuldu ve adres çubuğundan temizlendi. Giriş
+      yaptıktan sonra yoklama formuna hazır gelecektir; katılımınız siz düğmeye bastığınızda
+      kaydedilir.
     </p>
   );
 }
@@ -171,10 +220,9 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
   const isParticipant = data.isParticipant ?? participant;
 
   useEffect(() => {
-    const applyHash = () => {
-      const parsed = readQrFragment();
-      if (!parsed) return;
+    const applyPending = (parsed: { trainingId: string; code: string } | 'invalid') => {
       if (parsed === 'invalid') {
+        clearPendingQrForTab();
         setQrPrefill(null);
         setError('QR bağlantısı geçersiz veya eksik. İsterseniz kodu elle girebilirsiniz.');
         return;
@@ -205,16 +253,32 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
       setQrPrefill({ trainingId: parsed.trainingId, status: 'ready' });
     };
 
+    const applyHash = () => {
+      const parsed = readQrFragment();
+      if (parsed) {
+        clearPendingQrForTab();
+        applyPending(parsed);
+        return;
+      }
+      const saved = consumePendingQrForTab(slug);
+      if (saved) {
+        applyPending(saved);
+      }
+    };
+
     applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
-  }, []);
+  }, [slug]);
 
   useEffect(() => {
     if (qrPrefill?.status !== 'ready' || mode !== 'list') return;
     const card = document.getElementById(`training-card-${qrPrefill.trainingId}`);
     if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced =
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.motion === 'reduced';
+      card.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
       const button = card.querySelector<HTMLButtonElement>('button[data-qr-submit="true"]');
       button?.focus({ preventScroll: true });
     }
@@ -557,10 +621,9 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                       event.preventDefault();
                       const code = qrInputs[session.id] ?? '';
                       void post({ action: 'qr_submit', trainingId: session.id, code }, 'Yoklamanız kaydedildi.').then((result) => {
-                        if (result) {
-                          setQrInputs((old) => ({ ...old, [session.id]: '' }));
-                          setQrPrefill((old) => (old?.trainingId === String(session.id) ? null : old));
-                        }
+                        setQrInputs((old) => ({ ...old, [session.id]: '' }));
+                        setQrPrefill((old) => (old?.trainingId === String(session.id) ? null : old));
+                        void result;
                       });
                     }}
                   >

@@ -60,6 +60,21 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
                 active: pathname === `${baseEventHref}/applications`,
               },
               {
+                href: `${baseEventHref}/selection`,
+                label: 'Aday seçimi',
+                active: pathname === `${baseEventHref}/selection`,
+              },
+              {
+                href: `${baseEventHref}/training`,
+                label: 'Eğitimler',
+                active: pathname === `${baseEventHref}/training`,
+              },
+              {
+                href: `${baseEventHref}/payouts`,
+                label: 'Hakedişler',
+                active: pathname === `${baseEventHref}/payouts`,
+              },
+              {
                 href: `${baseEventHref}/preview`,
                 label: 'Ön izleme',
                 active: pathname === `${baseEventHref}/preview`,

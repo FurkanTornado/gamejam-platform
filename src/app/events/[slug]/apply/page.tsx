@@ -10,6 +10,7 @@ import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { AppError } from '@/lib/errors/app-error';
 import { getVisitorEventBySlug } from '@/lib/events/event-service';
 import { EventApplicationPortal } from '@/app/components/event-application-portal';
+import { EventSectionNav } from '@/app/components/event-section-nav';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { SignOutButton } from '@/app/components/sign-out-button';
@@ -89,6 +90,12 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
               <Link className={styles.backLink} href={`/events/${event.slug}`}>
                 <span aria-hidden="true">←</span> Etkinlik detayı
               </Link>
+              <EventSectionNav
+                slug={event.slug}
+                eventId={event.id}
+                principal={principal}
+                current="apply"
+              />
             </div>
             {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
           </div>
@@ -102,9 +109,9 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
             </div>
             <h1 className={styles.title}>{event.name}</h1>
             <p className={styles.lead}>
-              Başvurunuzu bu sayfadan oluşturabilir, durumunuzu ve belgelerinizi takip
-              edebilirsiniz. E-posta doğrulaması ile öğrenci belgesi incelemesi ayrı ayrı yapılır.
-              Bu yerel sürümde dış e-posta gönderimi yapılmaz.
+              Başvurunuzu buradan oluşturabilir, belgelerinizi yükleyip durumunuzu takip
+              edebilirsiniz. E-posta doğrulaması ve öğrenci belgesi kontrolü ayrı adımlardır.
+              Bu sürümde dış e-posta gönderilmez; bildirimler uygulama içinde görünür.
             </p>
 
             <dl className={styles.metaGrid}>
@@ -143,10 +150,10 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
                 Başvuru için oturum açın
               </h2>
               <p className={styles.cardSubtitle}>
-                Başvuru oluşturmak, belgelerinizi yüklemek ve güncel durumunuzu görmek için etkin
-                hesabınızla giriş yapın.
+                Başvuru yapmak, belgelerinizi yüklemek ve durumunuzu görmek için hesabınızla
+                giriş yapın.
               </p>
-              <OrganizerSignInForm mode="applicant" eventSlug={event.slug} />
+              <OrganizerSignInForm mode="applicant" eventSlug={event.slug} section="apply" />
               <p className={styles.signInHints}>
                 Başvuru sırasında üniversite e-posta adresiniz (@ogr.balikesir.edu.tr veya
                 @baun.edu.tr), transkript PDF ve e-Devlet öğrenci belgesi PDF dosyalarınız

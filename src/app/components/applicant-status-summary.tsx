@@ -4,6 +4,8 @@ import {
   getActiveStepIndex,
   getApplicationStatusMeta,
   getEmailVerificationMeta,
+  getMailboxLabel,
+  getMailboxNote,
   getNextStepInfo,
   getResultMeta,
   getStudentStatusMeta,
@@ -61,6 +63,10 @@ export function ApplicantStatusSummary({ eventSlug, detail, registrationOpen }: 
       ];
 
   const participationHref = `/events/${encodeURIComponent(eventSlug)}/participation`;
+  const showParticipationLink =
+    detail !== null &&
+    (detail.application.applicationStatus === 'accepted' ||
+      detail.application.applicationStatus === 'waitlisted');
 
   return (
     <section className={styles.card} aria-labelledby="durum-ozeti-baslik">
@@ -73,7 +79,7 @@ export function ApplicantStatusSummary({ eventSlug, detail, registrationOpen }: 
             Başvuru sürecinizdeki dört adımın güncel durumunu aşağıdan takip edebilirsiniz.
           </p>
         </div>
-        {detail && (
+        {showParticipationLink && (
           <Link className={`${styles.btnSecondary} ${styles.btnSmall}`} href={participationHref}>
             Katılım davetim
           </Link>
@@ -120,7 +126,7 @@ export function ApplicantStatusSummary({ eventSlug, detail, registrationOpen }: 
       {detail && (
         <div className={styles.infoList}>
           <p className={styles.infoRow}>
-            <strong>Bağlı posta kutusu:</strong> {detail.mailboxInfo.label}
+            <strong>Bağlı posta kutusu:</strong> {getMailboxLabel(detail.mailboxInfo.channel)}
             {detail.mailboxInfo.portalUrl && (
               <>
                 {' '}
@@ -132,7 +138,7 @@ export function ApplicantStatusSummary({ eventSlug, detail, registrationOpen }: 
               </>
             )}
             {' — '}
-            {detail.mailboxInfo.note}
+            {getMailboxNote(detail.mailboxInfo.channel)}
           </p>
           {detail.application.studentStatusReviewNote && (
             <p className={styles.infoRow}>

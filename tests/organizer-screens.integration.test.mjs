@@ -581,4 +581,40 @@ test('organizer screens enforce boundaries, hide raw JSON textareas, and round-t
   assert.ok([302, 303, 307, 308].includes(studentAppsRes.status), `student must be redirected from applications, got ${studentAppsRes.status}`);
   const studentAppsBody = await studentAppsRes.text();
   assert.doesNotMatch(studentAppsBody, /Sentetik Mühendislik|Bekleyen test e-postaları|team_code/);
+
+  // Shared OrganizerHeader on all 4 management pages (authenticated + unauthenticated).
+  const orgPaths = [
+    { path: `/organizer/events/${publishedEvent.slug}/applications`, label: 'Başvurular' },
+    { path: `/organizer/events/${publishedEvent.slug}/selection`, label: 'Aday seçimi' },
+    { path: `/organizer/events/${publishedEvent.slug}/training`, label: 'Eğitimler' },
+    { path: `/organizer/events/${publishedEvent.slug}/payouts`, label: 'Hakedişler' },
+  ];
+  for (const item of orgPaths) {
+    const anonRes = await fetch(`${baseUrl}${item.path}`);
+    const anonHtml = await anonRes.text();
+    assert.equal(anonRes.status, 200, `${item.path} unauth should be 200`);
+    assert.match(anonHtml, /href="#icerik"/);
+    assert.match(anonHtml, /id="icerik"/);
+    assert.doesNotMatch(
+      anonHtml,
+      new RegExp(`/organizer/events/${publishedEvent.slug}/(?:applications|selection|training|payouts|preview)`),
+      `${item.path} unauth header must not expose event links`,
+    );
+
+    const authRes = await fetch(`${baseUrl}${item.path}`, { headers: { cookie: organizerCookie } });
+    const authHtml = await authRes.text();
+    assert.equal(authRes.status, 200, `${item.path} auth should be 200`);
+    assert.match(authHtml, /href="#icerik"/);
+    assert.match(authHtml, /id="icerik"/);
+    assert.match(authHtml, /aria-label="Organizatör gezinme"/);
+    for (const navLabel of ['Etkinlik listesi', 'Ayarlar', 'Başvurular', 'Aday seçimi', 'Eğitimler', 'Hakedişler', 'Ön izleme']) {
+      assert.ok(authHtml.includes(navLabel), `${item.path} header must include ${navLabel}`);
+    }
+    const escapedPath = item.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      authHtml,
+      new RegExp(`<a[^>]+(?:aria-current="page"[^>]+href="${escapedPath}"|href="${escapedPath}"[^>]+aria-current="page")`),
+      `${item.path} must mark current link with aria-current="page"`,
+    );
+  }
 });
