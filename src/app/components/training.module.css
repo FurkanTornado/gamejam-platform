@@ -40,8 +40,18 @@
 .material, .question { padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 13px; line-height: 1.6; color: var(--text-primary); }
 .material p, .question p { margin: 6px 0; white-space: pre-wrap; color: var(--text-primary); }
 .material a { color: var(--accent-primary); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.attendanceRow { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(130px, 0.7fr) minmax(140px, 1fr) minmax(140px, 1fr) auto; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-primary); }
-.attendanceRowReadonly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-primary); }
+.attendanceItem { border-top: 1px solid var(--border-subtle); }
+.attendanceRow { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(130px, 0.7fr) minmax(140px, 1fr) minmax(140px, 1fr) auto; align-items: center; gap: 8px; padding: 10px 0; font-size: 12px; color: var(--text-primary); }
+.attendanceActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.attendanceRowReadonly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; font-size: 12px; color: var(--text-primary); }
+.attendanceReadonlyMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.historyToggle { padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--text-primary); background: var(--surface-canvas); cursor: pointer; font-size: 12px; font-weight: 650; }
+.historyToggle:hover { background: var(--surface-hover); }
+.historyList { display: grid; gap: 8px; margin: 0 0 12px; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--text-primary); }
+.historyItem { display: grid; gap: 3px; padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: 12px; line-height: 1.5; }
+.historyItem:first-child { padding-top: 0; border-top: 0; }
+.historySummary { margin: 0; color: var(--text-primary); }
+.historyMeta { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .calendar { padding: 15px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); color: var(--text-primary); }
 .calendarHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .calendarHeading h2 { margin: 0; font: 600 20px var(--font-display); text-transform: capitalize; color: var(--text-primary); }
@@ -81,6 +91,7 @@
   .wide { grid-column: auto; }
   .attendanceRow { grid-template-columns: 1fr 1fr; }
   .attendanceRow strong { grid-column: 1 / -1; }
+  .attendanceActions { grid-column: 1 / -1; }
   .cardTop { gap: 7px; }
   .inline { align-items: stretch; flex-direction: column; }
   .inline button { align-self: flex-start; }

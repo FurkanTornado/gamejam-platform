@@ -15,28 +15,50 @@ process.env.PRIVATE_DOCUMENT_STORAGE_DIR=storageDir;
 process.env.DOCUMENT_SCANNER_ADAPTER='synthetic_dev';
 process.env.NODE_ENV='test';
 
-function loadServices(){
+function loadServices(routePrincipalRef){
  const require=createRequire(import.meta.url),Module=require('node:module'),swc=require('next/dist/build/swc');
- const originalResolve=Module._resolveFilename,previous=Module._extensions['.ts'];
+ const originalResolve=Module._resolveFilename,originalLoad=Module._load,previous=Module._extensions['.ts'];
+ const sessionStubId='__synthetic_session_service__';
  try{
-  Module._resolveFilename=function(specifier,...args){return originalResolve.call(this,specifier.startsWith('@/')?join(root,'src',specifier.slice(2)):specifier,...args);};
+  Module._resolveFilename=function(specifier,...args){
+   if(routePrincipalRef&&specifier==='@/lib/auth/session-service')return sessionStubId;
+   return originalResolve.call(this,specifier.startsWith('@/')?join(root,'src',specifier.slice(2)):specifier,...args);
+  };
+  Module._load=function(request,parent,isMain){
+   if(routePrincipalRef&&request==='@/lib/auth/session-service'){
+    return {
+     requireAuthenticatedPrincipal:async()=>{
+      if(!routePrincipalRef.current){
+       const {AppError}=originalLoad.call(this,join(root,'src/lib/errors/app-error.ts'),parent,false);
+       throw new AppError('UNAUTHENTICATED','Oturum açmanız gerekir.');
+      }
+      return routePrincipalRef.current;
+     },
+     getAuthenticatedPrincipal:async()=>routePrincipalRef.current,
+    };
+   }
+   return originalLoad.call(this,request,parent,isMain);
+  };
   Module._extensions['.ts']=(module,filename)=>{const {code}=swc.transformSync(readFileSync(filename,'utf8'),{jsc:{parser:{syntax:'typescript'},target:'es2022'},module:{type:'commonjs'}});module._compile(code,filename);};
   return {
    training:require(join(root,'src/lib/training/training-service.ts')),
    payouts:require(join(root,'src/lib/payouts/payout-service.ts')),
    outbox:require(join(root,'src/lib/applications/outbox-service.ts')),
+   materialsRoute:require(join(root,'src/app/api/events/[slug]/training/materials/route.ts')),
+   trainingRoute:require(join(root,'src/app/api/events/[slug]/training/route.ts')),
    toJsonErrorResponse:require(join(root,'src/lib/errors/http-error.ts')).toJsonErrorResponse,
    getDatabasePool:require(join(root,'src/lib/db/pool.ts')).getDatabasePool,
   };
- }finally{Module._resolveFilename=originalResolve;if(previous)Module._extensions['.ts']=previous;else delete Module._extensions['.ts'];}
+ }finally{Module._resolveFilename=originalResolve;Module._load=originalLoad;if(previous)Module._extensions['.ts']=previous;else delete Module._extensions['.ts'];}
 }
 
 test('G02/G03 integration: attendance, training materials and payout invariants',async t=>{
  const connectionString=process.env.DATABASE_URL;assert.ok(connectionString);
  const url=new URL(connectionString);assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/gamejam_g03_integration');
  await mkdir(storageDir,{recursive:true});assert.deepEqual(await readdir(storageDir),[],'private document directory must be empty before integration tests');
- const pool=new Pool({connectionString,max:6}),services=loadServices(),run=Date.now().toString(36),slug=`training-g03-${run}`,otherSlug=`training-other-${run}`;
- const userIds=[];let eventId,otherEventId,regEventId;
+ const routePrincipalRef={current:null};
+ const pool=new Pool({connectionString,max:6}),services=loadServices(routePrincipalRef),run=Date.now().toString(36),slug=`training-g03-${run}`,otherSlug=`training-other-${run}`;
+ const userIds=[];const extraEventIds=[];let eventId,otherEventId,regEventId;
  async function addUser(label){const id=`${label}-${run}`,email=`${label}.${run}@synthetic.test`;userIds.push(id);await pool.query(`INSERT INTO "user"("id","name","email","emailVerified") VALUES($1,$2,$3,true)`,[id,`Synthetic ${label}`,email]);await pool.query(`INSERT INTO user_profiles(user_id,display_name,account_status) VALUES($1,$2,'active')`,[id,`Synthetic ${label}`]);return {id,userId:id,email,name:`Synthetic ${label}`,displayName:`Synthetic ${label}`,accountStatus:'active',sessionId:`session-${id}`,globalRoles:[],eventMemberships:[]};}
  async function membership(event,user,role){await pool.query(`INSERT INTO event_memberships(event_id,user_id,role_code) VALUES($1::bigint,$2,$3)`,[event,user.id,role]);}
  async function createSession(actor,title,staff=[]){const result=await services.training.createTraining(actor,slug,{title,description:'Sentetik eğitim',startsAtLocal:'2026-10-17T10:30',location:'Salon A',plannedMinutes:60,staff});return result.id;}
@@ -59,7 +81,7 @@ test('G02/G03 integration: attendance, training materials and payout invariants'
   if(nextSlug===slug)eventId=row.rows[0].id;else if(nextSlug===otherSlug)otherEventId=row.rows[0].id;else regEventId=row.rows[0].id;
  }
  await membership(eventId,organizer,'organizer');await membership(eventId,participant,'participant');await membership(eventId,instructorA,'instructor');await membership(eventId,instructorB,'instructor');
- await t.after(async()=>{const eventIds=[eventId,otherEventId,regEventId].filter(Boolean);await pool.query(`DELETE FROM synthetic_local_mailbox_messages WHERE outbox_id IN (SELECT id FROM email_outbox WHERE event_id=ANY($1::bigint[]))`,[eventIds]);await pool.query(`DELETE FROM email_outbox WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM training_sessions WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM training_rates WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM event_training_settings WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM audit_logs WHERE event_id=ANY($1::bigint[]) OR actor_user_id=ANY($2::text[])`,[eventIds,userIds]);await pool.query(`DELETE FROM "user" WHERE id=ANY($1::text[])`,[userIds]);await pool.end();await services.getDatabasePool().end();await rm(storageRoot,{recursive:true,force:true});});
+ await t.after(async()=>{const eventIds=[eventId,otherEventId,regEventId,...extraEventIds].filter(Boolean);await pool.query(`DELETE FROM synthetic_local_mailbox_messages WHERE outbox_id IN (SELECT id FROM email_outbox WHERE event_id=ANY($1::bigint[]))`,[eventIds]);await pool.query(`DELETE FROM email_outbox WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM training_sessions WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM training_rates WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM event_training_settings WHERE event_id=ANY($1::bigint[])`,[eventIds]);await pool.query(`DELETE FROM audit_logs WHERE event_id=ANY($1::bigint[]) OR actor_user_id=ANY($2::text[])`,[eventIds,userIds]);await pool.query(`DELETE FROM "user" WHERE id=ANY($1::text[])`,[userIds]);await pool.end();await services.getDatabasePool().end();await rm(storageRoot,{recursive:true,force:true});});
 
  await t.test('AC-08: süresi biten QR kayıt oluşturmaz ve nedeni döndürür',async()=>{
   const id=await createSession(organizer,'QR süresi kontrolü');const issued=await services.training.issueAttendanceQr(organizer,slug,id,300);
@@ -319,5 +341,240 @@ test('G02/G03 integration: attendance, training materials and payout invariants'
   assert.equal(panel.includes('localStorage'),false);
   assert.equal(panel.includes('sessionStorage'),false);
   assert.equal(panel.includes('console.log'),false);
+ });
+
+ await t.test('P02 regresyon 1: bozuk/yanlış biçimli PDF isteği 400 döner, 401/403/404 ve beklenmeyen 500 korunur',async()=>{
+  const ctx={params:Promise.resolve({slug:regSlug})};
+  const callMaterials=async(principal,request)=>{
+   routePrincipalRef.current=principal;
+   try{return await services.materialsRoute.POST(request,ctx);}
+   finally{routePrincipalRef.current=null;}
+  };
+  // 401 oturumsuz
+  const unauthRes=await callMaterials(null,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}));
+  assert.equal(unauthRes.status,401);
+  // 404 üye olmayan
+  const nonMemberRes=await callMaterials(instructorA,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}));
+  assert.equal(nonMemberRes.status,404);
+  // 403 katılımcı
+  const partRes=await callMaterials(regPart,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}));
+  assert.equal(partRes.status,403);
+  // 400 JSON gövde
+  const jsonRes=await callMaterials(regOrg,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"x":1}'}));
+  assert.equal(jsonRes.status,400);
+  // 400 boş gövde (Content-Type yok)
+  const emptyRes=await callMaterials(regOrg,new Request('http://localhost/api',{method:'POST'}));
+  assert.equal(emptyRes.status,400);
+  // 400 bozuk multipart gövde
+  const brokenRes=await callMaterials(regOrg,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary=broken'},body:'not-a-valid-multipart'}));
+  assert.equal(brokenRes.status,400);
+  // 400 boş multipart gövde
+  const emptyMpRes=await callMaterials(regOrg,new Request('http://localhost/api',{method:'POST',headers:{'Content-Type':'multipart/form-data; boundary=abc'},body:''}));
+  assert.equal(emptyMpRes.status,400);
+  // Gerçek beklenmeyen hata 400 diye gizlenmemeli (500)
+  const fakeReq={
+   headers:new Headers({'Content-Type':'multipart/form-data; boundary=abc'}),
+   formData:async()=>{throw new Error('unexpected runtime failure');},
+  };
+  const boomRes=await callMaterials(regOrg,fakeReq);
+  assert.equal(boomRes.status,500);
+  const fakeTypeReq={
+   headers:new Headers({'Content-Type':'multipart/form-data; boundary=abc'}),
+   formData:async()=>{throw new TypeError('Cannot read properties of undefined');},
+  };
+  const boomTypeRes=await callMaterials(regOrg,fakeTypeReq);
+  assert.equal(boomTypeRes.status,500);
+ });
+
+ await t.test('P02 regresyon 2: iptal edilmiş eğitimde soru yanıtlama 409 döner; eşzamanlı iptal/yanıt yarışında kilitlenme ve 5xx yok',async()=>{
+  const sessionId=(await services.training.createTraining(regOrg,regSlug,{
+   title:'İptal soru yanıtlama',description:'',startsAtLocal:'2026-11-20T10:00',location:'Salon Q',plannedMinutes:60,
+   staff:[{userId:regAssistantOnly.id,roleCode:'assistant'}],
+  })).id;
+  const q1=await services.training.createTrainingQuestion(regPart,regSlug,sessionId,'İptal öncesi soru 1?');
+  await services.training.answerTrainingQuestion(regOrg,regSlug,q1.id,'Önceki yanıt');
+  const q2=await services.training.createTrainingQuestion(regPart,regSlug,sessionId,'İptal öncesi soru 2?');
+  await services.training.cancelTraining(regOrg,regSlug,sessionId);
+  await assertHttpStatus(()=>services.training.answerTrainingQuestion(regOrg,regSlug,q2.id,'İptal sonrası yanıt'),409,/İptal edilmiş/);
+  await assertHttpStatus(()=>services.training.answerTrainingQuestion(regAssistantOnly,regSlug,q2.id,'Görevli yanıtı'),409,/İptal edilmiş/);
+  const rows=await services.training.listTrainingQuestions(regPart,regSlug,sessionId);
+  const row1=rows.find(r=>r.id===q1.id),row2=rows.find(r=>r.id===q2.id);
+  assert.equal(row1.answer,'Önceki yanıt');
+  assert.equal(row2.answer,'');
+
+  // Eşzamanlı iptal ve soru yanıtlama yarışı: 5xx/kilitlenme yok, iptal sonrası yanıt yazılmamış olmalı.
+  for(let i=0;i<5;i++){
+   const raceId=(await services.training.createTraining(regOrg,regSlug,{
+    title:`Yarış ${i}`,description:'',startsAtLocal:'2026-11-21T10:00',location:'Salon Race',plannedMinutes:60,staff:[],
+   })).id;
+   const raceQ=await services.training.createTrainingQuestion(regPart,regSlug,raceId,`Yarış sorusu ${i}`);
+   const [cancelOutcome,answerOutcome]=await Promise.allSettled([
+    services.training.cancelTraining(regOrg,regSlug,raceId),
+    services.training.answerTrainingQuestion(regOrg,regSlug,raceQ.id,'Yarış yanıtı'),
+   ]);
+   assert.equal(cancelOutcome.status,'fulfilled');
+   if(answerOutcome.status==='rejected'){
+    const resp=services.toJsonErrorResponse(answerOutcome.reason);
+    assert.equal(resp.status,409);
+   }
+   // İptal kesin tamamlandıktan sonra hiçbir yeni yanıt kabul edilmemeli.
+   await assertHttpStatus(()=>services.training.answerTrainingQuestion(regOrg,regSlug,raceQ.id,'İptalden sonra'),409,/İptal edilmiş/);
+  }
+ });
+
+ await t.test('P02 regresyon 3 & 4: getAttendanceHistory etkinlik sınırını, görevliyi ve iptal edilmiş üyeliği denetler; API rotası aynı kuralı uygular',async()=>{
+  const otherOrg=await addUser('hist-other-org');
+  const otherPart=await addUser('hist-other-part');
+  const histStaff=await addUser('hist-staff');
+  const histOtherStaff=await addUser('hist-other-staff');
+  const histRevokedStaff=await addUser('hist-revoked-staff');
+  const histRevokedDual=await addUser('hist-revoked-dual');
+  await membership(otherEventId,otherOrg,'organizer');
+  await membership(otherEventId,otherPart,'participant');
+  await membership(regEventId,histStaff,'instructor');
+  await membership(regEventId,histOtherStaff,'instructor');
+  await membership(regEventId,histRevokedStaff,'assistant');
+  await membership(regEventId,histRevokedDual,'assistant');
+  await membership(regEventId,histRevokedDual,'participant');
+
+  const otherTrainingId=(await services.training.createTraining(otherOrg,otherSlug,{
+   title:'Etkinlik B eğitimi',description:'',startsAtLocal:'2026-11-22T10:00',location:'Salon B',plannedMinutes:60,staff:[],
+  })).id;
+  await services.training.recordManualAttendance(otherOrg,otherSlug,otherTrainingId,{userId:otherPart.id,status:'absent'});
+  await services.training.recordManualAttendance(otherOrg,otherSlug,otherTrainingId,{userId:otherPart.id,status:'present',correctionReason:'B düzeltmesi'});
+
+  const trainingA=(await services.training.createTraining(regOrg,regSlug,{
+   title:'Geçmiş A',description:'',startsAtLocal:'2026-11-23T10:00',location:'Salon A1',plannedMinutes:60,
+   staff:[{userId:histStaff.id,roleCode:'instructor'},{userId:histRevokedStaff.id,roleCode:'assistant'},{userId:histRevokedDual.id,roleCode:'assistant'}],
+  })).id;
+  await services.training.createTraining(regOrg,regSlug,{
+   title:'Geçmiş B',description:'',startsAtLocal:'2026-11-24T10:00',location:'Salon A2',plannedMinutes:60,
+   staff:[{userId:histOtherStaff.id,roleCode:'instructor'}],
+  });
+  await services.training.recordManualAttendance(regOrg,regSlug,trainingA,{userId:regPart.id,status:'absent'});
+  await services.training.recordManualAttendance(regOrg,regSlug,trainingA,{userId:regPart.id,status:'late',correctionReason:'Geç giriş düzeltildi'});
+
+  // Görevlilerin üyeliklerini iptal et (revoked).
+  await pool.query(`UPDATE event_memberships SET status='revoked', revoked_at=CURRENT_TIMESTAMP WHERE event_id=$1::bigint AND user_id=ANY($2::text[]) AND role_code='assistant'`,[regEventId,[histRevokedStaff.id,histRevokedDual.id]]);
+
+  // 1) İki etkinlik: Etkinlik A organizatörü Etkinlik B eğitim kimliğiyle kayıt alamamalı (404).
+  await assertHttpStatus(()=>services.training.getAttendanceHistory(regOrg,regSlug,otherTrainingId,otherPart.id),404,/bulunamadı/);
+  // 2) Aynı etkinlikte başka eğitimin görevlisi alamamalı (403).
+  await assertHttpStatus(()=>services.training.getAttendanceHistory(histOtherStaff,regSlug,trainingA,regPart.id),403,/erişilemiyor/);
+  // 3) İptal edilmiş görevli üyeliği (tek rol -> 404; başka etkin rolü olan -> 403).
+  await assertHttpStatus(()=>services.training.getAttendanceHistory(histRevokedStaff,regSlug,trainingA,regPart.id),404,/bulunamadı/);
+  await assertHttpStatus(()=>services.training.getAttendanceHistory(histRevokedDual,regSlug,trainingA,regPart.id),403,/erişilemiyor/);
+  // 4) Katılımcı alamamalı (403).
+  await assertHttpStatus(()=>services.training.getAttendanceHistory(regPart,regSlug,trainingA,regPart.id),403,/erişilemiyor/);
+  // 5) Yetkili organizatör ve etkin görevli görebilmeli.
+  const orgHist=await services.training.getAttendanceHistory(regOrg,regSlug,trainingA,regPart.id);
+  const staffHist=await services.training.getAttendanceHistory(histStaff,regSlug,trainingA,regPart.id);
+  assert.equal(orgHist.length,1);
+  assert.equal(staffHist.length,1);
+  assert.equal(orgHist[0].beforeStatus,'absent');
+  assert.equal(orgHist[0].afterStatus,'late');
+  assert.equal(orgHist[0].reason,'Geç giriş düzeltildi');
+  assert.equal(orgHist[0].actor,regOrg.name);
+  assert.ok(orgHist[0].changedAt);
+
+  // API GET ?attendanceHistory=1&trainingId=...&userId=...
+  const callGet=async(principal,qs)=>{
+   routePrincipalRef.current=principal;
+   try{return await services.trainingRoute.GET(new Request(`http://localhost/api?${qs}`),{params:Promise.resolve({slug:regSlug})});}
+   finally{routePrincipalRef.current=null;}
+  };
+  assert.equal((await callGet(regOrg,`attendanceHistory=1&trainingId=${otherTrainingId}&userId=${encodeURIComponent(otherPart.id)}`)).status,404);
+  assert.equal((await callGet(histOtherStaff,`attendanceHistory=1&trainingId=${trainingA}&userId=${encodeURIComponent(regPart.id)}`)).status,403);
+  assert.equal((await callGet(regPart,`attendanceHistory=1&trainingId=${trainingA}&userId=${encodeURIComponent(regPart.id)}`)).status,403);
+  assert.equal((await callGet(histRevokedDual,`attendanceHistory=1&trainingId=${trainingA}&userId=${encodeURIComponent(regPart.id)}`)).status,403);
+  const okRes=await callGet(histStaff,`attendanceHistory=1&trainingId=${trainingA}&userId=${encodeURIComponent(regPart.id)}`);
+  assert.equal(okRes.status,200);
+  const okBody=await okRes.json();
+  assert.equal(okBody.history.length,1);
+  assert.equal(okBody.history[0].afterStatus,'late');
+ });
+
+ await t.test('P02 regresyon 5: devam eşiği yuvarlanmamış oranla tek yerde hesaplanır ve panel aynı sonucu gösterir',async()=>{
+  const thEventSlug=`training-thresh-${run}`;
+  const thEventRow=await pool.query(`INSERT INTO events(slug,name,event_year,description,event_date,status,settings) VALUES($1,$2,2026,'Synthetic threshold event','2026-10-17','published',$3) RETURNING id::text`,[thEventSlug,`Synthetic threshold ${run}`,seeded.rows[0].settings]);
+  const thEventId=thEventRow.rows[0].id;
+  extraEventIds.push(thEventId);
+  await membership(thEventId,regOrg,'organizer');
+  await membership(thEventId,regPart,'participant');
+  for(const [i,status] of [[1,'present'],[2,'present'],[3,'absent']]){
+   const sid=(await services.training.createTraining(regOrg,thEventSlug,{title:`Eşik ${i}`,description:'',startsAtLocal:`2026-12-0${i}T10:00`,location:'Salon E',plannedMinutes:60,staff:[]})).id;
+   await services.training.recordManualAttendance(regOrg,thEventSlug,sid,{userId:regPart.id,status});
+  }
+  await services.training.setAttendanceThreshold(regOrg,thEventSlug,66.8);
+  const summary=await services.training.getAttendanceSummary(regPart,thEventSlug);
+  assert.equal(summary.attended,2);assert.equal(summary.denominator,3);assert.equal(summary.rate,66.67);assert.equal(summary.belowThreshold,true);
+  const dash=await services.training.getTrainingDashboard(regPart,thEventSlug);
+  assert.ok(dash.attendanceSummary,'dashboard must expose server-computed attendanceSummary');
+  assert.equal(dash.attendanceSummary.belowThreshold,true);
+  assert.equal(dash.attendanceSummary.rate,66.67);
+  await services.training.setAttendanceThreshold(regOrg,thEventSlug,66.67);
+  const exactSummary=await services.training.getAttendanceSummary(regPart,thEventSlug);
+  assert.equal(exactSummary.belowThreshold,true);
+  const panel=readFileSync(join(root,'src/app/components/training-panel.tsx'),'utf8');
+  assert.equal(panel.includes('Math.round((attended / counted.length) * 100)'),false,'UI must not compute rounded attendance decision');
+ });
+
+ await t.test('P02 regresyon 6: program değişikliği ve iptal bildirimi iptal edilmiş görevli üyeliğine gönderilmez',async()=>{
+  const activeInst=await addUser('notif-active');
+  const revokedInst=await addUser('notif-revoked');
+  const revokedUpdInst=await addUser('notif-revoked-upd');
+  await membership(regEventId,activeInst,'instructor');
+  await membership(regEventId,revokedInst,'instructor');
+  await membership(regEventId,revokedUpdInst,'instructor');
+  const cancelSid=(await services.training.createTraining(regOrg,regSlug,{
+   title:'İptal bildirim üyelik testi',description:'',startsAtLocal:'2026-11-25T10:00',location:'Salon N1',plannedMinutes:60,
+   staff:[{userId:activeInst.id,roleCode:'instructor'},{userId:revokedInst.id,roleCode:'instructor'}],
+  })).id;
+  await pool.query(`UPDATE event_memberships SET status='revoked', revoked_at=CURRENT_TIMESTAMP WHERE event_id=$1::bigint AND user_id=$2 AND role_code='instructor'`,[regEventId,revokedInst.id]);
+  await services.training.cancelTraining(regOrg,regSlug,cancelSid);
+  const cancelOutbox=(await pool.query(
+   `SELECT recipient_email FROM email_outbox WHERE event_id=$1::bigint AND deduplication_key LIKE $2`,
+   [regEventId,`training:${cancelSid}:%`],
+  )).rows.map(r=>r.recipient_email);
+  assert.ok(cancelOutbox.includes(activeInst.email),'active instructor must receive cancel notification');
+  assert.equal(cancelOutbox.includes(revokedInst.email),false,'revoked instructor must NOT receive cancel notification');
+
+  const updSid=(await services.training.createTraining(regOrg,regSlug,{
+   title:'Değişiklik bildirim üyelik testi',description:'',startsAtLocal:'2026-11-25T14:00',location:'Salon N2',plannedMinutes:60,
+   staff:[{userId:activeInst.id,roleCode:'instructor'},{userId:revokedUpdInst.id,roleCode:'instructor'}],
+  })).id;
+  await pool.query(`UPDATE event_memberships SET status='revoked', revoked_at=CURRENT_TIMESTAMP WHERE event_id=$1::bigint AND user_id=$2 AND role_code='instructor'`,[regEventId,revokedUpdInst.id]);
+  await services.training.updateTraining(regOrg,regSlug,updSid,{
+   title:'Değişiklik bildirim üyelik testi',description:'',startsAtLocal:'2026-11-25T16:00',location:'Salon N3',plannedMinutes:60,
+   staff:[{userId:activeInst.id,roleCode:'instructor'}],
+  });
+  const updOutbox=(await pool.query(
+   `SELECT recipient_email FROM email_outbox WHERE event_id=$1::bigint AND deduplication_key LIKE $2`,
+   [regEventId,`training:${updSid}:%`],
+  )).rows.map(r=>r.recipient_email);
+  assert.ok(updOutbox.includes(activeInst.email),'active instructor must receive schedule change notification');
+  assert.equal(updOutbox.includes(revokedUpdInst.email),false,'revoked instructor must NOT receive schedule change notification');
+ });
+
+ await t.test('P02 regresyon 7: çift rollü katılımcı görevli olmadığı eğitimde soru/değerlendirme yapabilir, görevli olduğu eğitimde 403 alır',async()=>{
+  const dualOtherSession=(await services.training.createTraining(regOrg,regSlug,{
+   title:'Dual serbest eğitim',description:'',startsAtLocal:'2026-11-26T10:00',location:'Salon D1',plannedMinutes:60,staff:[],
+  })).id;
+  const dualAssignedSession=(await services.training.createTraining(regOrg,regSlug,{
+   title:'Dual görevli eğitim 2',description:'',startsAtLocal:'2026-11-27T10:00',location:'Salon D2',plannedMinutes:60,
+   staff:[{userId:regDual.id,roleCode:'assistant'}],
+  })).id;
+  const q=await services.training.createTrainingQuestion(regDual,regSlug,dualOtherSession,'Çift rol sorusu?');
+  assert.ok(q.id);
+  const rv=await services.training.saveTrainingReview(regDual,regSlug,dualOtherSession,5,'Harika eğitim');
+  assert.equal(rv.rating,5);
+  const fetched=await services.training.getTrainingReview(regDual,regSlug,dualOtherSession);
+  assert.equal(fetched.rating,5);
+  assert.equal(fetched.comment,'Harika eğitim');
+  await assertHttpStatus(()=>services.training.createTrainingQuestion(regDual,regSlug,dualAssignedSession,'Kendine soru?'),403,/Görevli olduğunuz/);
+  await assertHttpStatus(()=>services.training.saveTrainingReview(regDual,regSlug,dualAssignedSession,4,'Kendine yorum'),403,/Görevli olduğunuz/);
+  const panel=readFileSync(join(root,'src/app/components/training-panel.tsx'),'utf8');
+  assert.ok(panel.includes('isParticipant && !isAssignedToSession && !isCancelled'));
+  assert.ok(panel.includes('(organizer || isAssignedToSession) && !isCancelled'));
  });
 });

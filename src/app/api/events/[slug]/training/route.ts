@@ -3,7 +3,7 @@ import { toJsonErrorResponse } from '@/lib/errors/http-error';
 import { AppError } from '@/lib/errors/app-error';
 import {
   addTrainingMaterial, answerTrainingQuestion, cancelTraining, createTraining, createTrainingQuestion,
-  getAttendanceSummary, getTrainingDashboard, issueAttendanceQr, listTrainingAttendance,
+  getAttendanceHistory, getAttendanceSummary, getTrainingDashboard, issueAttendanceQr, listTrainingAttendance,
   listTrainingMaterials, listTrainingQuestions, recordManualAttendance, saveTrainingReview,
   setAttendanceThreshold, submitAttendanceQr, updateTraining,
 } from '@/lib/training/training-service';
@@ -18,6 +18,7 @@ export async function GET(request:Request,{params}:Context){
     const principal=await requireAuthenticatedPrincipal(request.headers),{slug}=await params;
     const query=new URL(request.url).searchParams;
     if(query.has('attendance'))return Response.json({participants:await listTrainingAttendance(principal,slug,query.get('attendance')!)},{headers});
+    if(query.has('attendanceHistory'))return Response.json({history:await getAttendanceHistory(principal,slug,query.get('trainingId')??'',query.get('userId')??'')},{headers});
     if(query.has('materials'))return Response.json({materials:await listTrainingMaterials(principal,slug,query.get('materials')!)},{headers});
     if(query.has('questions'))return Response.json({questions:await listTrainingQuestions(principal,slug,query.get('questions')!)},{headers});
     if(query.has('summary'))return Response.json({summary:await getAttendanceSummary(principal,slug)},{headers});

@@ -40,6 +40,38 @@ async function access(principal: AuthenticatedPrincipal, slug: string): Promise<
   return { ...event, roleCode, isParticipant: Boolean(event.isParticipant) };
 }
 
+export async function assertCanUploadTrainingPdf(principal: AuthenticatedPrincipal, slug: string): Promise<void> {
+  const a = await access(principal, slug);
+  if (a.roleCode === 'participant') {
+    throw new AppError('FORBIDDEN', 'Katılımcı materyal ekleyemez.');
+  }
+}
+
+function isBelowAttendanceThreshold(attended: number, denominator: number, threshold: number): boolean {
+  if (denominator <= 0) return false;
+  const text = String(threshold);
+  if (/^\d+(?:\.\d{1,8})?$/.test(text)) {
+    const dotIndex = text.indexOf('.');
+    const decimals = dotIndex >= 0 ? text.length - dotIndex - 1 : 0;
+    const scale = 10 ** decimals;
+    const scaledThreshold = Number(dotIndex >= 0 ? `${text.slice(0, dotIndex)}${text.slice(dotIndex + 1)}` : text);
+    return attended * 100 * scale < scaledThreshold * denominator;
+  }
+  return (attended / denominator) * 100 < threshold;
+}
+
+function computeAttendanceSummary(
+  rows: Array<{ trainingStatus: string; status: string | null }>,
+  threshold: number,
+) {
+  const eligible = rows.filter((x) => x.trainingStatus !== 'cancelled' && x.status !== null && x.status !== 'excused');
+  const denominator = eligible.length;
+  const attended = eligible.filter((x) => x.status === 'present' || x.status === 'late').length;
+  const rate = denominator ? Math.round((attended / denominator) * 10000) / 100 : null;
+  const belowThreshold = isBelowAttendanceThreshold(attended, denominator, threshold);
+  return { threshold, denominator, attended, rate, belowThreshold };
+}
+
 function organizerOnly(a: Access) {
   if (a.roleCode !== 'organizer') throw new AppError('FORBIDDEN', 'Bu işlem için organizatör yetkisi gerekir.');
 }
@@ -208,10 +240,13 @@ export async function getTrainingDashboard(principal: AuthenticatedPrincipal, sl
     `SELECT t.id::text AS "trainingId",t.title,t.status AS "trainingStatus",at.status,at.reason
      FROM training_sessions t LEFT JOIN training_attendance at ON at.training_id=t.id AND at.user_id=$2
      WHERE t.event_id=$1::bigint ORDER BY t.starts_at,t.id`, [a.id, principal.userId],
-  ) : { rows: [] };
+  ) : { rows: [] as Array<{ trainingId: string; title: string; trainingStatus: string; status: string | null; reason: string | null }> };
+  const threshold = settings.rows[0]?.threshold ?? 75;
+  const attendanceSummary = computeAttendanceSummary(attendance.rows, threshold);
   return {
     event: { id: a.id, slug: a.slug, name: a.name }, role: a.roleCode, isParticipant: a.isParticipant, currentUserId: principal.userId,
-    threshold: settings.rows[0]?.threshold ?? 75,
+    threshold,
+    attendanceSummary,
     sessions: sessions.rows,
     staffOptions: staff.rows,
     participants: members.rows,
@@ -236,9 +271,14 @@ export async function createTraining(principal: AuthenticatedPrincipal, slug: st
 
 async function notifyScheduleChange(client: import('pg').PoolClient, a: Access, trainingId: string, title: string, details: string, updatedAt: string) {
   const recipients = await client.query<{ id: string; email: string }>(
-    `SELECT DISTINCT u.id,u.email FROM "user" u WHERE u.id IN (
-       SELECT em.user_id FROM event_memberships em WHERE em.event_id=$1::bigint AND em.role_code='participant' AND em.status='active'
-       UNION SELECT ts.user_id FROM training_staff ts WHERE ts.training_id=$2::bigint
+    `SELECT DISTINCT u.id, u.email FROM "user" u WHERE u.id IN (
+       SELECT em.user_id FROM event_memberships em
+       WHERE em.event_id=$1::bigint AND em.role_code='participant' AND em.status='active'
+       UNION
+       SELECT ts.user_id FROM training_staff ts
+       JOIN event_memberships em
+         ON em.event_id=ts.event_id AND em.user_id=ts.user_id AND em.role_code=ts.role_code
+       WHERE ts.event_id=$1::bigint AND ts.training_id=$2::bigint AND em.status='active'
      )`, [a.id,trainingId],
   );
   for (const recipient of recipients.rows) {
@@ -296,7 +336,8 @@ export async function listTrainingAttendance(principal: AuthenticatedPrincipal, 
     await requireTraining(client,a.id,validTrainingId,false);
     if(a.roleCode!=='organizer'&&!await requireAssignedStaff(client,a.id,validTrainingId,principal.userId))throw new AppError('FORBIDDEN','Yalnız organizatör veya bu eğitimin görevlisi yoklamayı görebilir.');
     const result=await client.query(
-      `SELECT em.user_id AS "userId",u.name,at.id::text AS "attendanceId",at.status,at.reason,at.updated_at::text AS "updatedAt"
+      `SELECT em.user_id AS "userId",u.name,at.id::text AS "attendanceId",at.status,at.reason,at.updated_at::text AS "updatedAt",
+              (SELECT count(*)::int FROM training_attendance_history h WHERE h.attendance_id=at.id) AS "historyCount"
        FROM event_memberships em JOIN "user" u ON u.id=em.user_id
        LEFT JOIN training_attendance at ON at.training_id=$2::bigint AND at.membership_id=em.id
        WHERE em.event_id=$1::bigint AND em.role_code='participant' AND em.status='active' ORDER BY u.name`,[a.id,validTrainingId]);
@@ -374,13 +415,10 @@ export async function getAttendanceSummary(principal: AuthenticatedPrincipal, sl
   const a=await access(principal,slug);const pool=getTrainingPool();
   const [settings,rows]=await Promise.all([
     pool.query(`SELECT attendance_threshold::float AS threshold FROM event_training_settings WHERE event_id=$1::bigint`,[a.id]),
-    pool.query(`SELECT t.id::text AS "trainingId",t.title,t.status AS "trainingStatus",at.status FROM training_sessions t LEFT JOIN training_attendance at ON at.training_id=t.id AND at.user_id=$2 WHERE t.event_id=$1::bigint ORDER BY t.starts_at`,[a.id,principal.userId]),
+    pool.query<{ trainingId: string; title: string; trainingStatus: string; status: string | null }>(`SELECT t.id::text AS "trainingId",t.title,t.status AS "trainingStatus",at.status FROM training_sessions t LEFT JOIN training_attendance at ON at.training_id=t.id AND at.user_id=$2 WHERE t.event_id=$1::bigint ORDER BY t.starts_at`,[a.id,principal.userId]),
   ]);
   const threshold=settings.rows[0]?.threshold??75;
-  const eligible=rows.rows.filter(x=>x.trainingStatus!=='cancelled'&&x.status!==null&&x.status!=='excused');
-  const count=eligible.length,attended=eligible.filter(x=>x.status==='present'||x.status==='late').length;
-  const rate=count?Math.round((attended/count)*10000)/100:null;
-  return {threshold,denominator:count,attended,rate,belowThreshold:rate!==null&&rate<threshold};
+  return computeAttendanceSummary(rows.rows,threshold);
 }
 
 export async function addTrainingMaterial(principal: AuthenticatedPrincipal, slug: string, trainingId: string, input: Record<string, unknown>) {
@@ -456,9 +494,10 @@ export async function createTrainingQuestion(principal: AuthenticatedPrincipal, 
   const a=await access(principal,slug);
   const validTrainingId=requireDatabaseId(trainingId,'Eğitim');
   const question=cleanText(questionInput,2000,'Soru',true);
-  if(a.roleCode!=='participant')throw new AppError('FORBIDDEN','Soru yalnız katılımcı hesabıyla gönderilebilir.');
+  if(!a.isParticipant)throw new AppError('FORBIDDEN','Soru yalnız etkin katılımcı üyeliği olan hesaplarla gönderilebilir.');
   return transaction(a.id,async client=>{
     await requireActiveTraining(client,a.id,validTrainingId,'İptal edilmiş eğitime yeni soru gönderilemez.');
+    if(await requireAssignedStaff(client,a.id,validTrainingId,principal.userId))throw new AppError('FORBIDDEN','Görevli olduğunuz eğitime katılımcı olarak soru gönderemezsiniz.');
     const result=await client.query(`INSERT INTO training_questions(event_id,training_id,user_id,question) VALUES($1::bigint,$2::bigint,$3,$4) RETURNING id::text`,[a.id,validTrainingId,principal.userId,question]);
     return {id:result.rows[0].id as string};
   });
@@ -469,10 +508,13 @@ export async function answerTrainingQuestion(principal: AuthenticatedPrincipal, 
   const validQuestionId=requireDatabaseId(questionId,'Soru');
   const answer=cleanText(answerInput,3000,'Yanıt');
   return transaction(a.id,async client=>{
-    const q=await client.query(`SELECT training_id::text FROM training_questions WHERE event_id=$1::bigint AND id=$2::bigint FOR UPDATE`,[a.id,validQuestionId]);
-    if(!q.rowCount)throw new AppError('NOT_FOUND','Soru bulunamadı.');
-    if(a.roleCode!=='organizer'&&!await requireAssignedStaff(client,a.id,q.rows[0].training_id,principal.userId))throw new AppError('FORBIDDEN','Yalnız organizatör veya eğitim görevlisi yanıtlayabilir.');
-    await client.query(`UPDATE training_questions SET answer=$3,answered_by=$4,updated_at=CURRENT_TIMESTAMP WHERE event_id=$1::bigint AND id=$2::bigint`,[a.id,validQuestionId,answer,principal.userId]);
+    const qLookup=await client.query<{training_id:string}>(`SELECT training_id::text FROM training_questions WHERE event_id=$1::bigint AND id=$2::bigint`,[a.id,validQuestionId]);
+    if(!qLookup.rowCount)throw new AppError('NOT_FOUND','Soru bulunamadı.');
+    const trainingId=qLookup.rows[0].training_id;
+    await requireActiveTraining(client,a.id,trainingId,'İptal edilmiş eğitimde soru yanıtlanamaz.');
+    if(a.roleCode!=='organizer'&&!await requireAssignedStaff(client,a.id,trainingId,principal.userId))throw new AppError('FORBIDDEN','Yalnız organizatör veya eğitim görevlisi yanıtlayabilir.');
+    const updated=await client.query(`UPDATE training_questions SET answer=$3,answered_by=$4,updated_at=CURRENT_TIMESTAMP WHERE event_id=$1::bigint AND id=$2::bigint`,[a.id,validQuestionId,answer,principal.userId]);
+    if(!updated.rowCount)throw new AppError('NOT_FOUND','Soru bulunamadı.');
     return {id:validQuestionId};
   });
 }
@@ -487,11 +529,12 @@ export async function listTrainingQuestions(principal: AuthenticatedPrincipal, s
 export async function saveTrainingReview(principal: AuthenticatedPrincipal, slug: string, trainingId: string, ratingValue: unknown, commentInput: unknown) {
   const a=await access(principal,slug);
   const validTrainingId=requireDatabaseId(trainingId,'Eğitim');
-  if(a.roleCode!=='participant')throw new AppError('FORBIDDEN','Yalnız katılımcılar eğitim değerlendirebilir.');
+  if(!a.isParticipant)throw new AppError('FORBIDDEN','Yalnız etkin katılımcı üyeliği olanlar eğitim değerlendirebilir.');
   const rating=parseIntegerInRange(ratingValue,1,5,'Puan 1 ile 5 arasında olmalıdır.');
   const comment=cleanText(commentInput??'',3000,'Yorum');
   return transaction(a.id,async client=>{
     await requireActiveTraining(client,a.id,validTrainingId,'İptal edilmiş eğitim değerlendirilemez.');
+    if(await requireAssignedStaff(client,a.id,validTrainingId,principal.userId))throw new AppError('FORBIDDEN','Görevli olduğunuz eğitimi katılımcı olarak değerlendiremezsiniz.');
     await client.query(`INSERT INTO training_reviews(event_id,training_id,user_id,rating,comment) VALUES($1::bigint,$2::bigint,$3,$4,$5) ON CONFLICT(training_id,user_id) DO UPDATE SET rating=EXCLUDED.rating,comment=EXCLUDED.comment,updated_at=CURRENT_TIMESTAMP`,[a.id,validTrainingId,principal.userId,rating,comment]);
     return {rating,comment};
   });
@@ -500,7 +543,7 @@ export async function saveTrainingReview(principal: AuthenticatedPrincipal, slug
 export async function getTrainingReview(principal: AuthenticatedPrincipal, slug: string, trainingId: string) {
   const a=await access(principal,slug);
   const validTrainingId=requireDatabaseId(trainingId,'Eğitim');
-  if(a.roleCode!=='participant')return null;
+  if(!a.isParticipant)return null;
   const result=await getTrainingPool().query(`SELECT rating,comment,updated_at::text AS "updatedAt" FROM training_reviews WHERE event_id=$1::bigint AND training_id=$2::bigint AND user_id=$3`,[a.id,validTrainingId,principal.userId]);
   return result.rows[0]??null;
 }
@@ -509,7 +552,18 @@ export async function getAttendanceHistory(principal: AuthenticatedPrincipal, sl
   const a=await access(principal,slug);
   const validTrainingId=requireDatabaseId(trainingId,'Eğitim');
   const validUserId=cleanText(userId,120,'Katılımcı',true);
-  if(a.roleCode!=='organizer'&&!await getTrainingPool().query(`SELECT 1 FROM training_staff WHERE event_id=$1::bigint AND training_id=$2::bigint AND user_id=$3`,[a.id,validTrainingId,principal.userId]).then(r=>Boolean(r.rowCount)))throw new AppError('FORBIDDEN','Yoklama geçmişine erişilemiyor.');
-  const result=await getTrainingPool().query(`SELECT h.before_status AS "beforeStatus",h.after_status AS "afterStatus",h.before_reason AS "beforeReason",h.after_reason AS "afterReason",h.change_reason AS reason,h.changed_at::text AS "changedAt",u.name AS actor FROM training_attendance_history h JOIN training_attendance at ON at.id=h.attendance_id JOIN "user" u ON u.id=h.actor_user_id WHERE at.training_id=$1::bigint AND at.user_id=$2 ORDER BY h.changed_at`,[validTrainingId,validUserId]);
-  return result.rows;
+  return transaction(a.id,async client=>{
+    await requireTraining(client,a.id,validTrainingId,false);
+    if(a.roleCode!=='organizer'&&!await requireAssignedStaff(client,a.id,validTrainingId,principal.userId))throw new AppError('FORBIDDEN','Yoklama geçmişine erişilemiyor.');
+    const result=await client.query(
+      `SELECT h.before_status AS "beforeStatus",h.after_status AS "afterStatus",h.before_reason AS "beforeReason",h.after_reason AS "afterReason",h.change_reason AS reason,h.changed_at::text AS "changedAt",u.name AS actor
+       FROM training_attendance_history h
+       JOIN training_attendance at ON at.id=h.attendance_id
+       JOIN "user" u ON u.id=h.actor_user_id
+       WHERE at.event_id=$1::bigint AND at.training_id=$2::bigint AND at.user_id=$3
+       ORDER BY h.changed_at,h.id`,
+      [a.id,validTrainingId,validUserId],
+    );
+    return result.rows;
+  });
 }

@@ -1,13 +1,32 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import QRCode from 'qrcode';
 import styles from './training.module.css';
+
+type AttendanceSummary = {
+  threshold: number;
+  denominator: number;
+  attended: number;
+  rate: number | null;
+  belowThreshold: boolean;
+};
+
+type AttendanceHistoryEntry = {
+  beforeStatus: string;
+  afterStatus: string;
+  beforeReason: string;
+  afterReason: string;
+  reason: string;
+  changedAt: string;
+  actor: string;
+};
 
 type Dashboard = {
   role: string;
   isParticipant?: boolean;
   threshold: number;
+  attendanceSummary: AttendanceSummary;
   currentUserId: string;
   sessions: Array<Record<string, any>>;
   staffOptions: Array<{ userId: string; name: string; roleCode: string }>;
@@ -52,6 +71,9 @@ const shownDate = (value: string) =>
     dateStyle: 'long',
     timeStyle: 'short',
   }).format(new Date(value));
+
+const formatPercent = (value: number) =>
+  new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 }).format(value);
 
 const dateKey = (value: string) =>
   new Intl.DateTimeFormat('sv-SE', {
@@ -130,6 +152,9 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
   const [calendarMonth, setCalendarMonth] = useState(() => initialMonth(initial.sessions));
   const [attendanceId, setAttendanceId] = useState('');
   const [roster, setRoster] = useState<Array<Record<string, any>>>([]);
+  const [historyByUser, setHistoryByUser] = useState<Record<string, AttendanceHistoryEntry[]>>({});
+  const [openHistory, setOpenHistory] = useState<Record<string, boolean>>({});
+  const [loadingHistory, setLoadingHistory] = useState<Record<string, boolean>>({});
   const [qr, setQr] = useState<{ trainingId: string; code: string; image: string; expiresAt: string } | null>(null);
   const [qrInputs, setQrInputs] = useState<Record<string, string>>({});
   const [qrPrefill, setQrPrefill] = useState<QrPrefillState | null>(null);
@@ -142,7 +167,6 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
   }, [data]);
 
   const organizer = data.role === 'organizer';
-  const staff = organizer || data.role === 'instructor' || data.role === 'assistant';
   const participant = data.role === 'participant';
   const isParticipant = data.isParticipant ?? participant;
 
@@ -196,11 +220,8 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
     }
   }, [qrPrefill, mode]);
 
-  const attendanceSummary = useMemo(() => {
-    const counted = data.attendance.filter((row) => row.trainingStatus !== 'cancelled' && row.status && row.status !== 'excused');
-    const attended = counted.filter((row) => row.status === 'present' || row.status === 'late').length;
-    return { count: counted.length, attended, rate: counted.length ? Math.round((attended / counted.length) * 100) : null };
-  }, [data.attendance]);
+  const attendanceSummary = data.attendanceSummary;
+  const attendanceSession = attendanceId ? data.sessions.find((session) => String(session.id) === attendanceId) ?? null : null;
 
   async function reload() {
     setLoading(true);
@@ -237,6 +258,11 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
   }
 
   async function showRoster(id: string) {
+    if (attendanceId !== id) {
+      setHistoryByUser({});
+      setOpenHistory({});
+      setLoadingHistory({});
+    }
     setAttendanceId(id);
     try {
       const r = await fetch(`/api/events/${slug}/training?attendance=${encodeURIComponent(id)}`, { cache: 'no-store' });
@@ -245,6 +271,31 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
       setRoster(body.participants);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Yoklama alınamadı.');
+    }
+  }
+
+  async function fetchHistory(trainingId: string, userId: string) {
+    setLoadingHistory((old) => ({ ...old, [userId]: true }));
+    try {
+      const r = await fetch(
+        `/api/events/${encodeURIComponent(slug)}/training?attendanceHistory=1&trainingId=${encodeURIComponent(trainingId)}&userId=${encodeURIComponent(userId)}`,
+        { cache: 'no-store' },
+      );
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error?.message ?? 'Yoklama geçmişi alınamadı.');
+      setHistoryByUser((old) => ({ ...old, [userId]: body.history ?? [] }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Yoklama geçmişi alınamadı.');
+    } finally {
+      setLoadingHistory((old) => ({ ...old, [userId]: false }));
+    }
+  }
+
+  async function toggleHistory(trainingId: string, userId: string) {
+    const nextOpen = !openHistory[userId];
+    setOpenHistory((old) => ({ ...old, [userId]: nextOpen }));
+    if (nextOpen) {
+      await fetchHistory(trainingId, userId);
     }
   }
 
@@ -368,8 +419,8 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
       {isParticipant && (
         <section className={styles.panel}>
           <h2>Devam durumun</h2>
-          <p>{attendanceSummary.rate === null ? 'Henüz yoklama alınmış bir eğitim yok.' : `Katılım oranı %${attendanceSummary.rate} (${attendanceSummary.attended}/${attendanceSummary.count})`}</p>
-          <p>Eşik: %{data.threshold} · {attendanceSummary.rate === null ? 'Durum hesaplanamadı.' : attendanceSummary.rate < data.threshold ? 'Eşiğin altında' : 'Eşiği karşılıyor'}</p>
+          <p>{attendanceSummary.rate === null ? 'Henüz yoklama alınmış bir eğitim yok.' : `Katılım oranı %${formatPercent(attendanceSummary.rate)} (${attendanceSummary.attended}/${attendanceSummary.denominator})`}</p>
+          <p>Eşik: %{formatPercent(attendanceSummary.threshold)} · {attendanceSummary.rate === null ? 'Durum hesaplanamadı.' : attendanceSummary.belowThreshold ? 'Eşiğin altında' : 'Eşiği karşılıyor'}</p>
         </section>
       )}
 
@@ -480,17 +531,15 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                 {session.averageRating && <p className={styles.meta}>Ortalama değerlendirme: {session.averageRating}/5</p>}
                 {isCancelled && <p className={styles.meta}>Bu eğitim iptal edildi; yeni yoklama, QR, materyal, soru ve değerlendirme kapalıdır. Eski kayıtlar okunabilir.</p>}
 
-                {organizer && !isCancelled && (
+                {(organizer || isAssignedToSession) && (
                   <div className={styles.actions}>
-                    <button type="button" onClick={() => setEditing({ ...session })}>Düzenle</button>
-                    <button type="button" onClick={() => void post({ action: 'cancel', trainingId: session.id }).then((result) => { if (result && qr?.trainingId === String(session.id)) setQr(null); })}>İptal et</button>
-                    <button type="button" onClick={() => void issueQr(session.id)}>Süreli QR oluştur</button>
-                    <button type="button" onClick={() => void showRoster(session.id)}>Yoklama listesi</button>
-                  </div>
-                )}
-
-                {staff && !isCancelled && !organizer && (
-                  <div className={styles.actions}>
+                    {organizer && !isCancelled && (
+                      <>
+                        <button type="button" onClick={() => setEditing({ ...session })}>Düzenle</button>
+                        <button type="button" onClick={() => void post({ action: 'cancel', trainingId: session.id }).then((result) => { if (result && qr?.trainingId === String(session.id)) setQr(null); })}>İptal et</button>
+                        <button type="button" onClick={() => void issueQr(session.id)}>Süreli QR oluştur</button>
+                      </>
+                    )}
                     <button type="button" onClick={() => void showRoster(session.id)}>Yoklama listesi</button>
                   </div>
                 )}
@@ -587,7 +636,7 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                         <div className={styles.question} key={item.id}>
                           <p><strong>{item.askerName}:</strong> {item.question}</p>
                           {item.answer && <p><strong>Yanıt:</strong> {item.answer}</p>}
-                          {staff && (
+                          {(organizer || isAssignedToSession) && !isCancelled && (
                             <form className={styles.inline} onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget, fd = new FormData(form); void post({ action: 'answer', questionId: item.id, answer: fd.get('answer') }).then((result) => { if (result) void loadQuestions(session.id); }); }}>
                               <label>Yanıt<textarea name="answer" defaultValue={item.answer} /></label>
                               <button type="submit">Yanıtı kaydet</button>
@@ -596,10 +645,13 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                         </div>
                       ))
                     )}
-                    {participant && isCancelled && (
+                    {(organizer || isAssignedToSession) && isCancelled && (
+                      <p className={styles.meta}>İptal edilen eğitimde soru yanıtlanamaz.</p>
+                    )}
+                    {isParticipant && !isAssignedToSession && isCancelled && (
                       <p className={styles.meta}>İptal edilen eğitime yeni soru gönderilemez.</p>
                     )}
-                    {participant && !isCancelled && (
+                    {isParticipant && !isAssignedToSession && !isCancelled && (
                       <form className={styles.inline} onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget, fd = new FormData(form); void post({ action: 'question', trainingId: session.id, question: fd.get('question') }).then((result) => { if (result) { form.reset(); void loadQuestions(session.id); } }); }}>
                         <label>Sorun<textarea name="question" required /></label>
                         <button type="submit">Soruyu gönder</button>
@@ -608,7 +660,7 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                   </div>
                 )}
 
-                {participant && !isCancelled && (
+                {isParticipant && !isAssignedToSession && !isCancelled && (
                   <form className={styles.inline} onSubmit={(event) => { event.preventDefault(); const fd = new FormData(event.currentTarget); void post({ action: 'review', trainingId: session.id, rating: Number(fd.get('rating')), comment: fd.get('comment') }); }}>
                     <label>
                       Değerlendir (1–5)
@@ -633,20 +685,43 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
       {attendanceId && (
         <section className={styles.panel}>
           <div className={styles.cardTop}>
-            <h2>Yoklama listesi</h2>
-            <button type="button" onClick={() => setAttendanceId('')}>Kapat</button>
+            <h2>Yoklama listesi{attendanceSession ? ` — ${attendanceSession.title}` : ''}</h2>
+            <button
+              type="button"
+              onClick={() => {
+                setAttendanceId('');
+                setHistoryByUser({});
+                setOpenHistory({});
+                setLoadingHistory({});
+              }}
+            >
+              Kapat
+            </button>
           </div>
+          {attendanceSession?.status === 'cancelled' && (
+            <p className={styles.meta}>Bu eğitim iptal edildi; yoklama ve düzeltme geçmişi salt okunur gösterilir.</p>
+          )}
           {roster.length === 0 ? (
             <p>Etkin katılımcı bulunamadı.</p>
           ) : (
             roster.map((person) => (
               <AttendanceRow
-                key={person.userId}
+                key={`${attendanceId}:${person.userId}`}
                 person={person}
                 isSelf={person.userId === data.currentUserId}
+                isCancelled={attendanceSession?.status === 'cancelled'}
+                historyOpen={Boolean(openHistory[person.userId])}
+                historyLoading={Boolean(loadingHistory[person.userId])}
+                historyEntries={historyByUser[person.userId]}
+                onToggleHistory={() => void toggleHistory(attendanceId, person.userId)}
                 onSave={async (body) => {
                   const r = await post({ action: 'attendance', trainingId: attendanceId, ...body });
-                  if (r) await showRoster(attendanceId);
+                  if (r) {
+                    await showRoster(attendanceId);
+                    if (openHistory[person.userId]) {
+                      await fetchHistory(attendanceId, person.userId);
+                    }
+                  }
                 }}
               />
             ))
@@ -671,40 +746,105 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
 function AttendanceRow({
   person,
   isSelf,
+  isCancelled,
+  historyOpen,
+  historyLoading,
+  historyEntries,
+  onToggleHistory,
   onSave,
 }: {
   person: Record<string, any>;
   isSelf: boolean;
+  isCancelled: boolean;
+  historyOpen: boolean;
+  historyLoading: boolean;
+  historyEntries?: AttendanceHistoryEntry[];
+  onToggleHistory: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const [status, setStatus] = useState(person.status ?? 'present');
   const [reason, setReason] = useState(person.reason ?? '');
   const [correctionReason, setCorrectionReason] = useState('');
+  const historyCount = Number(person.historyCount ?? 0);
 
-  if (isSelf) {
+  const historyButton = person.attendanceId ? (
+    <button type="button" className={styles.historyToggle} onClick={onToggleHistory} aria-expanded={historyOpen}>
+      {historyCount > 0 ? `Geçmiş (${historyCount})` : 'Geçmiş'}
+    </button>
+  ) : null;
+
+  const historyPanel = historyOpen ? (
+    <div className={styles.historyList}>
+      {historyLoading ? (
+        <p className={styles.meta}>Düzeltme geçmişi yükleniyor…</p>
+      ) : !historyEntries || historyEntries.length === 0 ? (
+        <p className={styles.meta}>Henüz düzeltme kaydı yok.</p>
+      ) : (
+        historyEntries.map((entry, index) => (
+          <div className={styles.historyItem} key={`${entry.changedAt}-${index}`}>
+            <p className={styles.historySummary}>
+              <strong>{labels[entry.beforeStatus] ?? entry.beforeStatus}</strong> → <strong>{labels[entry.afterStatus] ?? entry.afterStatus}</strong>
+            </p>
+            <p className={styles.historyMeta}>Gerekçe: {entry.reason}</p>
+            {(entry.beforeReason || entry.afterReason) && (
+              <p className={styles.historyMeta}>
+                Açıklama: {entry.beforeReason || '—'} → {entry.afterReason || '—'}
+              </p>
+            )}
+            <p className={styles.historyMeta}>
+              Düzelten: {entry.actor} · {shownDate(entry.changedAt)}
+            </p>
+          </div>
+        ))
+      )}
+    </div>
+  ) : null;
+
+  if (isSelf || isCancelled) {
     return (
-      <div className={styles.attendanceRowReadonly}>
-        <strong>{person.name}</strong>
-        <span className={styles.meta}>
-          {person.status ? labels[person.status] ?? person.status : 'Henüz işaretlenmedi'} · Kendi yoklamanız elle değiştirilemez.
-        </span>
+      <div className={styles.attendanceItem}>
+        <div className={styles.attendanceRowReadonly}>
+          <strong>{person.name}</strong>
+          <div className={styles.attendanceReadonlyMeta}>
+            <span className={styles.meta}>
+              {person.status ? labels[person.status] ?? person.status : 'Henüz işaretlenmedi'}
+              {isSelf ? ' · Kendi yoklamanız elle değiştirilemez.' : ''}
+            </span>
+            {historyButton}
+          </div>
+        </div>
+        {historyPanel}
       </div>
     );
   }
 
   return (
-    <form className={styles.attendanceRow} onSubmit={(event) => { event.preventDefault(); void onSave({ userId: person.userId, status, reason, correctionReason }); }}>
-      <strong>{person.name}</strong>
-      <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label={`${person.name} yoklama durumu`}>
-        {Object.entries(labels)
-          .filter(([key]) => ['present', 'late', 'absent', 'excused'].includes(key))
-          .map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-      </select>
-      <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mazeret/açıklama" />
-      <input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} placeholder={person.attendanceId ? 'Düzeltme gerekçesi (zorunlu)' : 'Düzeltme gerekçesi'} />
-      <button type="submit">Kaydet</button>
-    </form>
+    <div className={styles.attendanceItem}>
+      <form
+        className={styles.attendanceRow}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onSave({ userId: person.userId, status, reason, correctionReason }).then(() => {
+            setCorrectionReason('');
+          });
+        }}
+      >
+        <strong>{person.name}</strong>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label={`${person.name} yoklama durumu`}>
+          {Object.entries(labels)
+            .filter(([key]) => ['present', 'late', 'absent', 'excused'].includes(key))
+            .map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+        </select>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mazeret/açıklama" />
+        <input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} placeholder={person.attendanceId ? 'Düzeltme gerekçesi (zorunlu)' : 'Düzeltme gerekçesi'} />
+        <div className={styles.attendanceActions}>
+          <button type="submit">Kaydet</button>
+          {historyButton}
+        </div>
+      </form>
+      {historyPanel}
+    </div>
   );
 }
