@@ -47,7 +47,9 @@ function validateSettings(raw: unknown): SelectionSettings {
   });
   if (!criteria.some(c => c.weight > 0)) invalid('En az bir ölçütün ağırlığı pozitif olmalıdır.');
   const deadline = b.responseDeadline == null || b.responseDeadline === '' ? null : text(b.responseDeadline, 64);
-  if (deadline && (!/(Z|[+-]\d\d:\d\d)$/.test(deadline) || !Number.isFinite(Date.parse(deadline)))) invalid('Saat dilimli son yanıt tarihi gereklidir.');
+  if (deadline && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?(?:Z|[+-]\d\d:\d\d)$/.test(deadline) ||
+    Number(deadline.slice(0,4)) < 1900 || Number(deadline.slice(0,4)) > 9999 || !Number.isFinite(Date.parse(deadline))))
+    invalid('Son yanıt tarihi YYYY-MM-DD biçiminde ve geçerli bir yıl içermelidir.');
   return { criteria, classPriority: bounded(b.classPriority ?? 0, 100, 'Sınıf önceliği'),
     rejectionPriority: bounded(b.rejectionPriority ?? 0, 100, 'Ret önceliği'),
     responseDeadline: deadline ? new Date(deadline).toISOString() : null };
@@ -157,9 +159,12 @@ async function applyDecision(client: PoolClient, principal: AuthenticatedPrincip
   event: {id:string;name:string}, slug:string, id:string, decision:'accepted'|'waitlisted'|'rejected', reason:string) {
     const app = await lockedApplication(client,event.id,id);
     forbidOwnApplication(principal, app);
+    if (app.applicationStatus === 'submitted' && (decision === 'accepted' || decision === 'waitlisted') &&
+      (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified'))
+      conflict(decision === 'waitlisted'
+        ? 'Yedek listesine almak için e-posta ve öğrencilik doğrulanmalıdır.'
+        : 'Kabul için e-posta ve öğrencilik doğrulanmalıdır.');
     if (!canTransition(app.applicationStatus, decision)) conflict('Durum geçişi geçersiz.');
-    if (decision === 'waitlisted' && app.applicationStatus === 'submitted' && (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified'))
-      conflict('Yedek listesine almak için e-posta ve öğrencilik doğrulanmalıdır.');
     const settings = await getSelectionSettings(event.id, client);
     if (decision === 'accepted') {
       if (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified') conflict('E-posta ve öğrencilik doğrulanmalıdır.');
@@ -278,7 +283,7 @@ export async function retrySelectionOutbox(principal: AuthenticatedPrincipal, sl
 
 export function csvCell(value: string | number) {
   let s=String(value);
-  if (/^[\s\u0000-\u001f]*[=+@-]/.test(s) || /^[\t\r\n]/.test(s)) s="'"+s;
+  s=s.replace(/(^|[,;]|\r\n|\r|\n)([\s\u0000-\u001f]*)(?=[=+@-])/g,"$1$2'");
   return '"' + s.replaceAll('"','""') + '"';
 }
 export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug: string) {

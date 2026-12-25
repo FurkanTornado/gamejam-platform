@@ -51,11 +51,15 @@ export function SelectionFiltersForm({onSubmit,categories}: {onSubmit:Submit;cat
     <button className="hero-cta">Süz</button>
   </form>;
 }
-export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision,onDocuments,onGithub,busy}: {
+export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision,onDocuments,onGithub,busy,draft,onDraftChange,message}: {
   slug:string;row:SelectionRow;settings:SelectionSettings;documents?:ApplicationDocumentMetadata[];onEvaluate:Submit;onDecision:Submit;
-  onDocuments:()=>void;onGithub:()=>void;busy:boolean;
+  onDocuments:()=>void;onGithub:()=>void;busy:boolean;draft?:{scores?:Record<string,string>;note?:string;reason?:string};
+  onDraftChange:(patch:{scores?:Record<string,string>;note?:string;reason?:string})=>void;
+  message?:{notice?:string;error?:string};
 }) {
-  return <article className={'management-panel '+styles.panel}>
+  const verificationBlocked=row.applicationStatus==='submitted' &&
+    (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified');
+  return <article className={'management-panel '+styles.panel} data-selection-card={row.id}>
     <h3>{row.fullName} · #{row.id}</h3>
     <p>{row.category} · {row.classYear}. sınıf · {row.department} · {selectionLabel(row.applicationStatus)}</p>
     <p>E-posta: {selectionLabel(row.emailVerificationStatus)} · Öğrencilik: {selectionLabel(row.studentStatusVerification)}</p>
@@ -69,16 +73,25 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
       <a className="nav-link" href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{selectionLabel(d.documentKind)}</a> : selectionLabel(d.documentKind)+' · '+selectionLabel(d.scanStatus)}</li>)}</ul> : <p>Belge yok.</p>)}
     {!row.isOwn && <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
     {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified') && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama ve yedek kararı kapalıdır.</p>}<form onSubmit={onEvaluate}>
+    {message?.error && <p className={styles.cardFeedback} role="alert">{message.error}</p>}
+    {message?.notice && <p className={styles.cardFeedback} role="status">{message.notice}</p>}
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{verificationBlocked && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama, kabul ve yedek kararı kapalıdır. Ret yapılabilir.</p>}<form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
-      {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any" defaultValue={row.myScores[c.key] ?? ''} required /></label>)}
-      <label>Özel not<textarea name="note" maxLength={2000} defaultValue={row.myNote} /></label>
-      <button className="hero-cta" disabled={busy || (row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified'))}>Puanı kaydet</button>
+      {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any"
+        value={draft?.scores?.[c.key] ?? (row.myScores[c.key] == null ? '' : String(row.myScores[c.key]))} required
+        onChange={e=>onDraftChange({scores:{[c.key]:e.target.value}})} /></label>)}
+      <label>Özel not<textarea name="note" maxLength={2000} value={draft?.note ?? row.myNote}
+        onChange={e=>onDraftChange({note:e.target.value})} /></label>
+      <button className="hero-cta" data-selection-focus="evaluate" disabled={busy || verificationBlocked}>Puanı kaydet</button>
     </form></>}
     {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
-      <label>Karar<select name="decision"><option value="accepted">{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>{row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified')}>Yedek</option>}<option value="rejected">Reddet</option></select></label>
-      <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} /></label>
-      <button className="hero-cta" disabled={busy || (row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified'))}>Kararı kaydet</button>
+      <label>Karar<select name="decision" defaultValue={verificationBlocked?'rejected':'accepted'}>
+        <option value="accepted" disabled={verificationBlocked}>{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>
+        {row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={verificationBlocked}>Yedek</option>}
+        <option value="rejected">Reddet</option></select></label>
+      <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} value={draft?.reason ?? ''}
+        onChange={e=>onDraftChange({reason:e.target.value})} /></label>
+      <button className="hero-cta" data-selection-focus="decide" disabled={busy}>Kararı kaydet</button>
     </form>}
   </article>;
 }

@@ -13,7 +13,7 @@ export const DEFAULT_SELECTION_SETTINGS: SelectionSettings = {
 };
 // All selection and participation transitions are checked here.
 const transitions: Partial<Record<ApplicationStatus, readonly ApplicationStatus[]>> = {
-  submitted: ['under_review'],
+  submitted: ['under_review', 'rejected'],
   under_review: ['accepted', 'waitlisted', 'rejected'],
   waitlisted: ['accepted', 'rejected'],
   accepted: ['withdrawn'],

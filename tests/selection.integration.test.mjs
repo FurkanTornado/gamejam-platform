@@ -128,6 +128,120 @@ test('G01 selection and participation enforce event boundaries and concurrency',
   const action=(e,who,body)=>req(e.path,who,body);
   const decide=(e,id,decision='accepted',reason='')=>action(e,org,{action:'decide',id,decision,reason});
   const list=(e,who=org,query='')=>req(e.path+query,who);
+  await t.test('submitted unverified applications allow rejection but block scoring and selection',async()=>{
+    const e=await event('submitted-gates'), id=await application(e,outsider,'submitted-gates',false,'submitted');
+    await pool.query("UPDATE event_applications SET email_verification_status='unverified',verified_email_address=NULL,email_verified_at=NULL WHERE id=$1",[id]);
+    const score=await action(e,org,{action:'evaluate',id,scores:{general:80},note:'Synthetic'});
+    const waitlist=await decide(e,id,'waitlisted');
+    const accept=await decide(e,id,'accepted','Synthetic acceptance');
+    for(const r of [score,waitlist,accept]) {
+      assert.equal(r.status,409);
+      assert.match(r.json.error.message,/doğrulanmalı|doğrulanmalıdır/i);
+    }
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'submitted');
+    ok(await decide(e,id,'rejected','Synthetic rejection'));
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[id])).rows[0].application_status,'rejected');
+    for(const [suffix,status] of [['review','under_review'],['waitlisted','waitlisted']]) {
+      const eligible=await application(e,suffix==='review'?a:b,'gate-'+suffix,false,status);
+      assert.equal((await action(e,org,{action:'evaluate',id:eligible,scores:{general:71},note:'Synthetic review'})).status,200);
+    }
+  });
+  await t.test('equal selection scores use numeric application ids in lists, invitations, and CSV',async()=>{
+    const e=await event('numeric-order',2);
+    const sequence=(await pool.query("SELECT pg_get_serial_sequence('event_applications','id') AS name")).rows[0].name;
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM event_applications WHERE id IN (99,100)')).rows[0].n,0);
+    await pool.query('SELECT setval($1::regclass,98,true)',[sequence]);
+    const first=await application(e,a,'numeric-99'), secondApplicant=await application(e,b,'numeric-100');
+    assert.deepEqual([first,secondApplicant],['99','100']);
+    await pool.query("UPDATE event_applications SET full_name='Synthetic tie' WHERE id=ANY($1::bigint[])",[[first,secondApplicant]]);
+    for(const id of [first,secondApplicant]) ok(await action(e,org,{action:'evaluate',id,scores:{general:80},note:'Synthetic tie'}));
+    for(const sort of ['score','name','department']) assert.deepEqual(ok(await list(e,org,'?sort='+sort)).rows.map(r=>r.id),[first,secondApplicant]);
+    ok(await decide(e,first,'waitlisted')); ok(await decide(e,secondApplicant,'waitlisted'));
+    const before=await req(e.path+'/export',org);
+    assert.ok(before.text.indexOf('"99"')<before.text.indexOf('"100"'));
+    ok(await action(e,second,{action:'invite_next',category:'Test'}));
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[first])).rows[0].application_status,'accepted');
+    assert.equal((await pool.query('SELECT application_status FROM event_applications WHERE id=$1',[secondApplicant])).rows[0].application_status,'waitlisted');
+    const after=await req(e.path+'/export',org);
+    assert.ok(after.text.indexOf('"99"')<after.text.indexOf('"100"'));
+  });
+  await t.test('CSV formula protection survives comma and semicolon parsing and preserves cell contents',async()=>{
+    const parse=(source,delimiter)=>{
+      const rows=[];let row=[],cell='',quoted=false,started=false;
+      for(let i=0;i<source.length;i++) {
+        const ch=source[i];
+        if(quoted) {
+          if(ch==='"'&&source[i+1]==='"'){cell+='"';i++;}
+          else if(ch==='"')quoted=false;
+          else cell+=ch;
+        } else if(ch==='"'&&!started){quoted=true;started=true;}
+        else if(ch===delimiter){row.push(cell);cell='';started=false;}
+        else if(ch==='\r'||ch==='\n') {
+          if(ch==='\r'&&source[i+1]==='\n')i++;
+          row.push(cell);rows.push(row);row=[];cell='';started=false;
+        } else {cell+=ch;started=true;}
+      }
+      if(cell!==''||row.length){row.push(cell);rows.push(row);}
+      return rows;
+    };
+    const e=await event('csv-dialects',4), names=['ad;=1+1;son "tırnak"','ad,=1+1','=TOPLA(1;2)','ad\r\n=1+1\r\nson'];
+    const ids=[];
+    for(let i=0;i<names.length;i++) ids.push(await application(e,[a,b,second,outsider][i],'csv-safe-'+i));
+    await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[0],names[0]]);
+    await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[1],names[1]]);
+    await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[2],names[2]]);
+    await pool.query('UPDATE event_applications SET full_name=$2 WHERE id=$1',[ids[3],names[3]]);
+    for(const id of ids) ok(await decide(e,id,'waitlisted'));
+    const response=await req(e.path+'/export',org);
+    const raw=await fetch(base+e.path+'/export',{headers:{origin:base,cookie:org.cookie}});
+    const rawText=new TextDecoder('utf-8',{ignoreBOM:true}).decode(await raw.arrayBuffer());
+    assert.equal(response.status,200); assert.ok(rawText.startsWith('\uFEFF'));
+    assert.deepEqual(parse(rawText,';').slice(1).map(row=>row[1]),[
+      "ad;'=1+1;son \"tırnak\"","ad,'=1+1","'=TOPLA(1;2)","ad\r\n'=1+1\r\nson"]);
+    const rows=parse(rawText,';');
+    for(const row of rows) for(const cell of row) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    const commaText=rows.map(row=>row.map(cell=>services.selection.csvCell(cell)).join(',')).join('\r\n');
+    const commaRows=parse(commaText,',');
+    assert.deepEqual(commaRows.map(row=>row[1]),rows.map(row=>row[1]));
+    for(const row of commaRows) for(const cell of row) assert.doesNotMatch(cell,/^[\s\u0000-\u001f]*[=+@-]/);
+    assert.ok(response.text.includes('tırnak'));
+    assert.ok(!response.text.includes('private'));
+  });
+  await t.test('previous rejection bonus excludes future and draft events',async()=>{
+    const current=await event('rejection-current');
+    await pool.query("UPDATE events SET event_date='2026-10-20' WHERE id=$1",[current.id]);
+    const older=await event('rejection-older'); await pool.query("UPDATE events SET event_date='2026-10-10' WHERE id=$1",[older.id]);
+    const future=await event('rejection-future'); await pool.query("UPDATE events SET event_date='2026-10-30' WHERE id=$1",[future.id]);
+    const draft=await event('rejection-draft'); await pool.query("UPDATE events SET event_date='2026-10-01',status='draft' WHERE id=$1",[draft.id]);
+    await pool.query("DELETE FROM event_memberships WHERE event_id=$1 AND user_id=ANY($2::text[])",[draft.id,[org.id,second.id]]);
+    await pool.query("INSERT INTO event_memberships(event_id,user_id,role_code,assigned_by) VALUES($1,$2,'organizer',$2)",[draft.id,outsider.id]);
+    await application(older,a,'prior-older',true,'rejected',1,'SYN_prior');
+    await application(future,a,'prior-future',true,'rejected',1,'SYN_prior');
+    await application(draft,a,'prior-draft',true,'rejected',1,'SYN_prior');
+    const currentId=await application(current,a,'prior-current',true,'under_review',1,'SYN_prior');
+    const row=ok(await list(current)).rows.find(r=>r.id===currentId);
+    assert.deepEqual(row.previousRejections.map(item=>item.name),['selection-rejection-older-'+run]);
+    assert.ok(!JSON.stringify(row.previousRejections).includes('rejection-future'));
+    assert.ok(!JSON.stringify(row.previousRejections).includes('rejection-draft'));
+  });
+  await t.test('selection text and date validation returns 400 for NUL and expanded years',async()=>{
+    const e=await event('invalid-inputs'), id=await application(e,a,'invalid-inputs');
+    const status=await list(e,org,'?status=%00'); assert.equal(status.status,400);
+    assert.equal((await list(e,org,'?category=%00')).status,400);
+    assert.equal((await action(e,org,{action:'evaluate',id,scores:{general:50},note:'bad\0note'})).status,400);
+    assert.equal((await decide(e,id,'rejected','bad\0reason')).status,400);
+    const settings=ok(await list(e)).settings;
+    assert.equal((await action(e,org,{action:'settings',settings:{...settings,criteria:[{key:'general',label:'bad\0criterion',weight:1}]}})).status,400);
+    assert.equal((await action(e,org,{action:'invite_next',category:'bad\0category'})).status,400);
+    assert.equal((await action(e,org,{action:'settings',settings:{...settings,responseDeadline:'+200000-01-01T00:00:00.000Z'}})).status,400);
+  });
+  await t.test('selection application identifiers remain scoped to their event',async()=>{
+    const source=await event('boundary-source'), target=await event('boundary-target');
+    const id=await application(target,a,'boundary-application');
+    const response=await action(source,org,{action:'evaluate',id,scores:{general:90},note:'Cross event'});
+    assert.equal(response.status,404);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM application_evaluations WHERE application_id=$1',[id])).rows[0].n,0);
+  });
   await t.test('own applications cannot be reviewed, decided or checked by their owner',async()=>{
     const e=await event('self',3), id=await application(e,org,'self');
     const identity=(await pool.query(`SELECT full_name AS "fullName",student_number AS "studentNumber",
@@ -166,7 +280,7 @@ test('G01 selection and participation enforce event boundaries and concurrency',
     assert.deepEqual(attempts,Array(12).fill(403));
     assert.equal(row.total,null); assert.equal(row.weightedScore,null);
     assert.deepEqual(row.myScores,{}); assert.equal(row.myNote,'');
-    assert.ok(csv.text.includes('"waitlisted",""'));
+    assert.ok(csv.text.includes('"waitlisted";""'));
     assert.equal(invite.status,403);
     ok(await action(e,second,{action:'invite_next',category:'Test'}));
   });

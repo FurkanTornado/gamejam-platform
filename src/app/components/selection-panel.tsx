@@ -8,6 +8,8 @@ import { selectionLabel } from '@/lib/selection/selection-labels';
 import styles from './selection.module.css';
 type Result = { rows:SelectionRow[]; count:number; settings:SelectionSettings; criteriaLocked:boolean; categories:string[] };
 type Message = {id:string;applicationId:string;type:string;status:string;attempts:number};
+type CardDraft = {scores?:Record<string,string>;note?:string;reason?:string};
+type CardMessage = {notice?:string;error?:string};
 export function SelectionPanel({slug}:{slug:string}) {
   const endpoint = '/api/organizer/events/'+encodeURIComponent(slug)+'/selection';
   const [result,setResult] = useState<Result>();
@@ -15,14 +17,16 @@ export function SelectionPanel({slug}:{slug:string}) {
   const [filters,setFilters] = useState('');
   const [page,setPage] = useState(1);
   const [revision,setRevision] = useState(0);
-  const [cardVersions,setCardVersions] = useState<Record<string,number>>({});
+  const [drafts,setDrafts] = useState<Record<string,CardDraft>>({});
+  const [cardMessages,setCardMessages] = useState<Record<string,CardMessage>>({});
   const [settingsVersion,setSettingsVersion] = useState(0);
-  const resetAfterLoad = useRef<{card?:string;settings?:boolean}>({});
+  const resetAfterLoad = useRef<{settings?:boolean}>({});
   const [docs,setDocs] = useState<Record<string,ApplicationDocumentMetadata[]>>({});
   const [busy,setBusy] = useState(false);
   const [loading,setLoading] = useState(true);
   const [notice,setNotice] = useState('');
   const [error,setError] = useState('');
+  const requestLock = useRef(false);
   useEffect(()=>{
     let active = true;
     setLoading(true);
@@ -34,27 +38,49 @@ export function SelectionPanel({slug}:{slug:string}) {
         if (active) {
           setResult(r);setMessages(m.messages);
           const reset=resetAfterLoad.current;
-          if(reset.card) { const id=reset.card; setCardVersions(old=>({...old,[id]:(old[id]??0)+1})); }
           if(reset.settings) setSettingsVersion(n=>n+1);
           resetAfterLoad.current={};
         }
       }).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[endpoint,filters,page,revision]);
-  const post = useCallback(async (body:unknown, url=endpoint)=>{
-    setBusy(true);setError('');setNotice('');
+  const post = useCallback(async (body:unknown, url=endpoint, cardId?:string)=>{
+    if(requestLock.current) return;
+    requestLock.current=true;
+    const action=(body as {action?:string}).action;
+    setBusy(true);
+    if(cardId) setCardMessages(old=>({...old,[cardId]:{}}));
+    else {setError('');setNotice('');}
     try {
       const response = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? 'İşlem başarısız.');
       const action=body as {action?:string;id?:string};
-      if(action.action==='evaluate' || action.action==='decide') resetAfterLoad.current={card:action.id};
       if(action.action==='settings') resetAfterLoad.current={settings:true};
-      setNotice(payload.status ? 'Kontrol sonucu: '+selectionLabel(payload.status) : 'İşlem kaydedildi.');
+      const notice=payload.status ? 'Kontrol sonucu: '+selectionLabel(payload.status) : 'İşlem kaydedildi.';
+      if(cardId) setCardMessages(old=>({...old,[cardId]:{notice}})); else setNotice(notice);
       setRevision(n=>n+1);
-    } catch(e) { setError(e instanceof Error ? e.message : 'Bağlantı hatası.'); }
-    finally { setBusy(false); }
+    } catch(e) {
+      const error=e instanceof Error ? e.message : 'Bağlantı hatası.';
+      if(cardId) setCardMessages(old=>({...old,[cardId]:{error}})); else setError(error);
+    }
+    finally {
+      setBusy(false);
+      if(cardId && action) requestAnimationFrame(()=>{
+        const card=[...document.querySelectorAll<HTMLElement>('[data-selection-card]')]
+          .find(item=>item.dataset.selectionCard===cardId);
+        card?.querySelector<HTMLElement>('[data-selection-focus="'+action+'"]')?.focus();
+      });
+      requestLock.current=false;
+    }
   },[endpoint]);
+  function changeDraft(id:string,patch:CardDraft) {
+    setDrafts(old=>{
+      const current=old[id]??{};
+      return {...old,[id]:{...current,...patch,
+        ...(patch.scores?{scores:{...current.scores,...patch.scores}}:{})}};
+    });
+  }
   function settingsSubmit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault(); const f=new FormData(e.currentTarget);
     try { void post({action:'settings',settings:{criteria:JSON.parse(String(f.get('criteria'))),
@@ -68,12 +94,13 @@ export function SelectionPanel({slug}:{slug:string}) {
     setPage(1);setRevision(n=>n+1);
   }
   async function documents(id:string) {
-    setError('');
+    setCardMessages(old=>({...old,[id]:{}}));
     try {
       const r=await fetch(endpoint+'?documents='+id,{cache:'no-store'});
       if(!r.ok) throw new Error('Belgeler yüklenemedi.');
       const data=await r.json();setDocs(old=>({...old,[id]:data.documents}));
-    } catch(e) { setError(e instanceof Error?e.message:'Bağlantı hatası.'); }
+      setCardMessages(old=>({...old,[id]:{notice:'Belgeler yüklendi.'}}));
+    } catch(e) { setCardMessages(old=>({...old,[id]:{error:e instanceof Error?e.message:'Bağlantı hatası.'}})); }
   }
   return <section className={'management-panel '+styles.panel}>
     <h1>Aday değerlendirme ve kabul</h1>
@@ -82,14 +109,15 @@ export function SelectionPanel({slug}:{slug:string}) {
       <SelectionSettingsForm key={settingsVersion} settings={result.settings} onSubmit={settingsSubmit} busy={busy} criteriaLocked={result.criteriaLocked}/>
       <SelectionFiltersForm onSubmit={filterSubmit} categories={result.categories}/>
       {!loading && result.rows.length===0 && <p>Başvuru bulunamadı.</p>}
-      {result.rows.map(row=><SelectionCard key={row.id+':'+(cardVersions[row.id]??0)} slug={slug} row={row} settings={result.settings}
+      {result.rows.map(row=><SelectionCard key={row.id} slug={slug} row={row} settings={result.settings}
         documents={docs[row.id]} busy={busy} onDocuments={()=>void documents(row.id)}
-        onGithub={()=>void post({action:'github',id:row.id})}
+        draft={drafts[row.id]} message={cardMessages[row.id]} onDraftChange={patch=>changeDraft(row.id,patch)}
+        onGithub={()=>void post({action:'github',id:row.id},endpoint,row.id)}
         onEvaluate={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
           const scores=Object.fromEntries(result.settings.criteria.map(c=>[c.key,Number(f.get(c.key))]));
-          void post({action:'evaluate',id:row.id,scores,note:f.get('note')});}}
+          void post({action:'evaluate',id:row.id,scores,note:f.get('note')},endpoint,row.id);}}
         onDecision={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
-          void post({action:'decide',id:row.id,decision:f.get('decision'),reason:f.get('reason')});}} />)}
+          void post({action:'decide',id:row.id,decision:f.get('decision'),reason:f.get('reason')},endpoint,row.id);}} />)}
       <button disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>Önceki</button>
       <span> Sayfa {page} </span>
       <button disabled={page*20>=result.count||loading} onClick={()=>setPage(p=>p+1)}>Sonraki</button>
