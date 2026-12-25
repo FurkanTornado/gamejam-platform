@@ -46,9 +46,9 @@ export async function hasSelectionEvaluations(client: PoolClient, eventId: strin
 }
 export async function listSelectionRows(eventId: string, reviewer: string, settings: SelectionSettings,
   filters: SelectionFilters, client?: PoolClient): Promise<{ rows: SelectionRow[]; count: number }> {
-  const order = filters.sort === 'name' ? '"fullName" ASC, id ASC'
-    : filters.sort === 'department' ? 'department ASC, total DESC, id ASC'
-    : 'total DESC, id ASC';
+  const order = filters.sort === 'name' ? '"fullName" ASC, id::bigint ASC'
+    : filters.sort === 'department' ? 'department ASC, total DESC, id::bigint ASC'
+    : 'total DESC, id::bigint ASC';
   const page = Math.max(1, Math.min(100000, Math.trunc(filters.page || 1)));
   const size = Math.max(1, Math.min(100, Math.trunc(filters.size || 20)));
   const result = await (client ?? getDatabasePool()).query(
@@ -66,6 +66,7 @@ export async function listSelectionRows(eventId: string, reviewer: string, setti
         SELECT jsonb_agg(DISTINCT jsonb_build_object('name',e.name,'year',e.event_year)) AS items
         FROM event_applications old JOIN events e ON e.id=old.event_id
         WHERE old.event_id<>a.event_id AND old.application_status='rejected'
+          AND e.status<>'draft' AND e.event_date < (SELECT current_event.event_date FROM events current_event WHERE current_event.id=a.event_id)
           AND (old.applicant_user_id=a.applicant_user_id OR
             (old.student_status_verification='verified' AND a.student_status_verification='verified'
               AND old.student_number=a.student_number))

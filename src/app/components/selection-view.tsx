@@ -69,16 +69,16 @@ export function SelectionCard({slug,row,settings,documents,onEvaluate,onDecision
       <a className="nav-link" href={'/api/events/'+encodeURIComponent(slug)+'/documents/'+d.id}>{selectionLabel(d.documentKind)}</a> : selectionLabel(d.documentKind)+' · '+selectionLabel(d.scanStatus)}</li>)}</ul> : <p>Belge yok.</p>)}
     {!row.isOwn && <button type="button" onClick={onGithub} disabled={busy}>GitHub kontrolü</button>}
     {row.githubStatus && <p>GitHub sonucu: {selectionLabel(row.githubStatus)} · Elle değerlendirme kullanılabilir.</p>}
-    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onEvaluate}>
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <>{row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified') && <p role="note">E-posta ve öğrencilik doğrulanana kadar puanlama ve yedek kararı kapalıdır.</p>}<form onSubmit={onEvaluate}>
       <h4>Kendi değerlendirmeniz</h4>
       {settings.criteria.map(c=><label key={c.key}>{c.label}<input name={c.key} type="number" min="0" max="100" step="any" defaultValue={row.myScores[c.key] ?? ''} required /></label>)}
       <label>Özel not<textarea name="note" maxLength={2000} defaultValue={row.myNote} /></label>
-      <button className="hero-cta" disabled={busy}>Puanı kaydet</button>
-    </form>}
-    {!row.isOwn && ['under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
-      <label>Karar<select name="decision"><option value="accepted">{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>{row.applicationStatus !== 'waitlisted' && <option value="waitlisted">Yedek</option>}<option value="rejected">Reddet</option></select></label>
+      <button className="hero-cta" disabled={busy || (row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified'))}>Puanı kaydet</button>
+    </form></>}
+    {!row.isOwn && ['submitted','under_review','waitlisted'].includes(row.applicationStatus) && <form onSubmit={onDecision}>
+      <label>Karar<select name="decision"><option value="accepted">{row.applicationStatus==='waitlisted'?'Yedeği davet et':'Kabul et'}</option>{row.applicationStatus !== 'waitlisted' && <option value="waitlisted" disabled={row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified')}>Yedek</option>}<option value="rejected">Reddet</option></select></label>
       <label>Sıra dışı seçim gerekçesi<textarea name="reason" maxLength={2000} /></label>
-      <button className="hero-cta" disabled={busy}>Kararı kaydet</button>
+      <button className="hero-cta" disabled={busy || (row.applicationStatus==='submitted' && (row.emailVerificationStatus!=='verified' || row.studentStatusVerification!=='verified'))}>Kararı kaydet</button>
     </form>}
   </article>;
 }

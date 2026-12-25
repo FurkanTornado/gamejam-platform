@@ -31,7 +31,7 @@ function bounded(value: unknown, max: number, label: string): number {
 }
 function text(value: unknown, max: number): string {
   if (value == null) return '';
-  if (typeof value !== 'string' || value.length > max) invalid('Metin geçersiz.');
+  if (typeof value !== 'string' || value.length > max || value.includes('\0')) invalid('Metin geçersiz.');
   return value.trim();
 }
 function validateSettings(raw: unknown): SelectionSettings {
@@ -86,6 +86,8 @@ async function audit(client: PoolClient, principal: AuthenticatedPrincipal, even
 }
 export async function getSelection(principal: AuthenticatedPrincipal, slug: string, filters: SelectionFilters = {}) {
   const event = await authorized(principal, slug);
+  for (const value of [filters.status, filters.category, filters.department, filters.verification, filters.previousRejection, filters.sort])
+    if (value?.includes('\0')) invalid('Filtre geçersiz.');
   if (filters.classYear && !/^[0-6]$/.test(filters.classYear)) invalid('Sınıf filtresi geçersiz.');
   return transaction(event.id, async client => {
     const settings = await getSelectionSettings(event.id, client);
@@ -116,6 +118,8 @@ export async function evaluateApplication(principal: AuthenticatedPrincipal, slu
     const app = await lockedApplication(client, event.id, id);
     forbidOwnApplication(principal, app);
     if (!['submitted','under_review','waitlisted'].includes(app.applicationStatus)) conflict('Bu başvuru değerlendirilemez.');
+    if (app.applicationStatus === 'submitted' && (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified'))
+      conflict('Puanlama için e-posta ve öğrencilik doğrulanmalıdır.');
     const settings = await getSelectionSettings(event.id, client);
     const input = object(b.scores);
     const scores: Record<string,number> = {};
@@ -154,6 +158,8 @@ async function applyDecision(client: PoolClient, principal: AuthenticatedPrincip
     const app = await lockedApplication(client,event.id,id);
     forbidOwnApplication(principal, app);
     if (!canTransition(app.applicationStatus, decision)) conflict('Durum geçişi geçersiz.');
+    if (decision === 'waitlisted' && app.applicationStatus === 'submitted' && (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified'))
+      conflict('Yedek listesine almak için e-posta ve öğrencilik doğrulanmalıdır.');
     const settings = await getSelectionSettings(event.id, client);
     if (decision === 'accepted') {
       if (app.emailVerificationStatus !== 'verified' || app.studentStatusVerification !== 'verified') conflict('E-posta ve öğrencilik doğrulanmalıdır.');
@@ -287,6 +293,6 @@ export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug
         if(page*100>=result.count) break;
       }
     }
-    return '\uFEFF'+lines.map(row=>row.map(csvCell).join(',')).join('\r\n');
+    return '\uFEFF'+lines.map(row=>row.map(csvCell).join(';')).join('\r\n');
   });
 }
