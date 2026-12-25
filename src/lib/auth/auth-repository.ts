@@ -265,6 +265,27 @@ export async function revokeEventMembership(
   return (result.rowCount ?? 0) > 0;
 }
 
+export async function lockEventForMembershipChange(
+  eventId: string,
+  db?: Queryable,
+): Promise<void> {
+  await resolveDb(db).query('SELECT id FROM events WHERE id=$1::bigint FOR UPDATE', [eventId]);
+}
+
+export async function endActiveTeamMembershipForEventRole(
+  eventId: string,
+  userId: string,
+  actorId: string,
+  reason: string,
+  db?: Queryable,
+): Promise<void> {
+  await resolveDb(db).query(
+    `UPDATE event_team_memberships SET active=false,ended_at=clock_timestamp(),ended_by=$3,end_reason=$4
+     WHERE event_id=$1::bigint AND user_id=$2 AND active`,
+    [eventId, userId, actorId, reason],
+  );
+}
+
 export async function findEventResourceById(
   eventId: string,
   resourceId: string,
