@@ -31,19 +31,20 @@ export async function POST(request:Request,{params}:Context){
     const body=await request.json().catch(()=>null);
     if(!body||typeof body!=='object')throw new AppError('VALIDATION_ERROR','İstek geçersiz.');
     const data=body as Record<string,unknown>,action=data.action;
+    const str = (value: unknown) => (typeof value === 'string' ? value : '');
     let result:unknown;
     switch(action){
       case 'create': result=await createTraining(principal,slug,data);break;
-      case 'update': result=await updateTraining(principal,slug,String(data.trainingId??''),data);break;
-      case 'cancel': result=await cancelTraining(principal,slug,String(data.trainingId??''));break;
+      case 'update': result=await updateTraining(principal,slug,str(data.trainingId),data);break;
+      case 'cancel': result=await cancelTraining(principal,slug,str(data.trainingId));break;
       case 'threshold': result=await setAttendanceThreshold(principal,slug,data.threshold);break;
-      case 'attendance': result=await recordManualAttendance(principal,slug,String(data.trainingId??''),data);break;
-      case 'qr_issue': result=await issueAttendanceQr(principal,slug,String(data.trainingId??''),data.ttlSeconds);break;
-      case 'qr_submit': result=await submitAttendanceQr(principal,slug,String(data.trainingId??''),data.code);break;
-      case 'material': result=await addTrainingMaterial(principal,slug,String(data.trainingId??''),data);break;
-      case 'question': result=await createTrainingQuestion(principal,slug,String(data.trainingId??''),data.question);break;
-      case 'answer': result=await answerTrainingQuestion(principal,slug,String(data.questionId??''),data.answer);break;
-      case 'review': result=await saveTrainingReview(principal,slug,String(data.trainingId??''),data.rating,data.comment);break;
+      case 'attendance': result=await recordManualAttendance(principal,slug,str(data.trainingId),data);break;
+      case 'qr_issue': result=await issueAttendanceQr(principal,slug,str(data.trainingId),data.ttlSeconds);break;
+      case 'qr_submit': result=await submitAttendanceQr(principal,slug,str(data.trainingId),data.code);break;
+      case 'material': result=await addTrainingMaterial(principal,slug,str(data.trainingId),data);break;
+      case 'question': result=await createTrainingQuestion(principal,slug,str(data.trainingId),data.question);break;
+      case 'answer': result=await answerTrainingQuestion(principal,slug,str(data.questionId),data.answer);break;
+      case 'review': result=await saveTrainingReview(principal,slug,str(data.trainingId),data.rating,data.comment);break;
       default: throw new AppError('VALIDATION_ERROR','İşlem geçersiz.');
     }
     return Response.json(result,{status:action==='create'?201:200,headers});

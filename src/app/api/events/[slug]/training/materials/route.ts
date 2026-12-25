@@ -8,7 +8,9 @@ type Context={params:Promise<{slug:string}>};
 export async function POST(request:Request,{params}:Context){
  try{
   const principal=await requireAuthenticatedPrincipal(request.headers),{slug}=await params,form=await request.formData();
-  const trainingId=String(form.get('trainingId')??''),title=String(form.get('title')??''),file=form.get('file');
+  const rawTrainingId=form.get('trainingId'),rawTitle=form.get('title'),file=form.get('file');
+  const trainingId=typeof rawTrainingId==='string'?rawTrainingId:'';
+  const title=typeof rawTitle==='string'?rawTitle:'';
   if(!(file instanceof File))throw new AppError('VALIDATION_ERROR','PDF dosyası seçin.');
   const bytes=Buffer.from(await file.arrayBuffer());
   return Response.json(await uploadTrainingPdf(principal,slug,trainingId,title,{name:file.name,type:file.type,bytes}),{status:201,headers:{'Cache-Control':'no-store'}});

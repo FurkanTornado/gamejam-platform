@@ -10,6 +10,6 @@ import { PayoutPanel } from '@/app/components/payout-panel';
 export const dynamic='force-dynamic';
 export default async function Page({params}:{params:Promise<{slug:string}>}){
  const {slug}=await params,principal=await getAuthenticatedPrincipal(await headers());
- if(!principal)return <main className="site-shell"><h1>Hakedişlere giriş</h1><OrganizerSignInForm mode="applicant" eventSlug={slug}/></main>;
- try{const [payouts,training]=await Promise.all([getPayoutDashboard(principal,slug),getTrainingDashboard(principal,slug)]);return <main className="site-shell"><p><Link href={`/events/${slug}/training`}>Eğitimlere dön</Link></p><PayoutPanel slug={slug} initial={{...payouts,trainings:training.sessions,staffOptions:training.staffOptions}}/></main>;}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')notFound();throw error;}
+ if(!principal)return <main className="site-shell"><section className="management-panel sign-in-panel"><h1>Hakedişlere giriş</h1><OrganizerSignInForm mode="applicant" eventSlug={slug}/></section></main>;
+ try{const [payouts,training]=await Promise.all([getPayoutDashboard(principal,slug),getTrainingDashboard(principal,slug)]);return <main className="site-shell"><nav className="editor-links" style={{paddingTop:'20px'}} aria-label="Sayfa bağlantıları"><Link className="back-link" href={`/events/${slug}/training`}>Eğitimlere dön</Link></nav><PayoutPanel slug={slug} initial={{...payouts,trainings:training.sessions,staffOptions:training.staffOptions}}/></main>;}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')notFound();throw error;}
 }
