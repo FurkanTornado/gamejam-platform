@@ -570,15 +570,24 @@ test('G01 selection and participation enforce event boundaries and concurrency',
         settings:{...e.settings,categories:[{name:'Test',capacity:0}]}};
       // Theme is required by the event editor contract.
       payload.theme=(await pool.query('SELECT theme FROM event_theme_versions WHERE event_id=$1',[e.id])).rows[0].theme;
-      const [accept,edit]=await Promise.all([decide(e,id),req('/api/organizer/events/'+e.slug,org,payload,'PATCH')]);
+      const revision=async()=>{
+        const {event:current}=ok(await req('/api/organizer/events/'+e.slug,org));
+        assert.match(current.revision,/^[a-f0-9]{64}$/); return current.revision;
+      };
+      const expectedRevision=await revision();
+      const [accept,edit]=await Promise.all([decide(e,id),
+        req('/api/organizer/events/'+e.slug,org,{...payload,expectedRevision},'PATCH')]);
       assert.deepEqual([accept.status,edit.status].sort(),[200,409]);
       const state=(await pool.query(`SELECT (settings->'categories'->0->>'capacity')::int capacity,
         (SELECT count(*)::int FROM participation_invitations WHERE event_id=$1 AND status='pending') used
         FROM events WHERE id=$1`,[e.id])).rows[0];
       assert.ok(state.used<=state.capacity);
       for(const categories of [[],[{name:'Renamed',capacity:1}]]) {
-        const r=await req('/api/organizer/events/'+e.slug,org,{...payload,settings:{...e.settings,categories}},'PATCH');
+        // Use the current revision so the 409 comes from the category rule, not from a stale save.
+        const r=await req('/api/organizer/events/'+e.slug,org,
+          {...payload,expectedRevision:await revision(),settings:{...e.settings,categories}},'PATCH');
         assert.equal(r.status,409);
+        assert.match(JSON.stringify(r),/Başvurusu olan kategori/);
       }
     }
   });

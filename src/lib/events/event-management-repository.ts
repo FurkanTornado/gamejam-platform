@@ -1,5 +1,4 @@
 import { validateCategoryUpdate } from '@/lib/selection/selection-repository';
-import { AppError } from '@/lib/errors/app-error';
 import type { PoolClient } from 'pg';
 import { getDatabasePool } from '@/lib/db/pool';
 import { createContentRevision } from '@/lib/concurrency/content-revision';
