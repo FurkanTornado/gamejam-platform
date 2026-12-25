@@ -35,6 +35,7 @@ export function assertSyntheticMailboxAllowedInCurrentRuntime(): void {
 export async function dispatchLocalSyntheticOutboxBatch(options: {
   eventId?: string;
   limit?: number;
+  deliver?: typeof markOutboxDeliveredToSyntheticMailbox;
 } = {}): Promise<OutboxDispatchResult> {
   assertSyntheticMailboxAllowedInCurrentRuntime();
 
@@ -53,7 +54,7 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
     for (const row of claimed) {
       await client.query('SAVEPOINT outbox_delivery');
       try {
-        await markOutboxDeliveredToSyntheticMailbox(client, row);
+        await (options.deliver ?? markOutboxDeliveredToSyntheticMailbox)(client, row);
         await client.query('RELEASE SAVEPOINT outbox_delivery');
         sent += 1;
       } catch {

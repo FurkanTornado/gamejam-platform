@@ -1,3 +1,4 @@
+import { istanbulDay } from '@/lib/applications/istanbul-day.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { AppError } from '@/lib/errors/app-error';
 import type { GameJamEvent } from '@/lib/events/event';
@@ -97,11 +98,11 @@ export function isWithinRegistrationWindow(
   if (event.status !== 'published') {
     return false;
   }
-  const todayUtc = now.toISOString().slice(0, 10);
-  if (event.registrationOpenDate && todayUtc < event.registrationOpenDate) {
+  const todayIstanbul = istanbulDay(now);
+  if (event.registrationOpenDate && todayIstanbul < event.registrationOpenDate) {
     return false;
   }
-  if (event.registrationCloseDate && todayUtc > event.registrationCloseDate) {
+  if (event.registrationCloseDate && todayIstanbul > event.registrationCloseDate) {
     return false;
   }
   return true;
@@ -114,11 +115,11 @@ export function assertWithinRegistrationWindow(
   if (event.status !== 'published') {
     throw new AppError('VALIDATION_ERROR', 'Bu etkinlik şu anda başvuruya açık değildir.');
   }
-  const todayUtc = now.toISOString().slice(0, 10);
-  if (event.registrationOpenDate && todayUtc < event.registrationOpenDate) {
+  const todayIstanbul = istanbulDay(now);
+  if (event.registrationOpenDate && todayIstanbul < event.registrationOpenDate) {
     throw new AppError('VALIDATION_ERROR', 'Etkinlik başvuru dönemi henüz başlamamıştır.');
   }
-  if (event.registrationCloseDate && todayUtc > event.registrationCloseDate) {
+  if (event.registrationCloseDate && todayIstanbul > event.registrationCloseDate) {
     throw new AppError('VALIDATION_ERROR', 'Etkinlik başvuru süresi sona ermiştir.');
   }
 }

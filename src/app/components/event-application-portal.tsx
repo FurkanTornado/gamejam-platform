@@ -246,6 +246,7 @@ export function EventApplicationPortal({
             <strong>Aktif öğrencilik (manuel inceleme):</strong>{' '}
             {detail.application.studentStatusVerification}
           </p>
+          <p><a href={`/events/${encodeURIComponent(eventSlug)}/participation`}>Katılım davetim</a></p>
           <p>
             <strong>Bağlı posta kutusu:</strong> {detail.mailboxInfo.label}
             {detail.mailboxInfo.portalUrl && (
@@ -273,7 +274,7 @@ export function EventApplicationPortal({
         </section>
       )}
 
-      <section className="management-panel">
+      {(!detail || detail.editable) && <section className="management-panel">
         <h2>{existing ? `${eventName} Başvurusunu Düzenle` : `${eventName} Başvuru Formu`}</h2>
         <p>
           BAÜN posta kutuları ayrıdır: <strong>@ogr.balikesir.edu.tr</strong> (Outlook) ve{' '}
@@ -477,7 +478,7 @@ export function EventApplicationPortal({
             {busy ? 'Kaydediliyor…' : existing ? 'Başvuruyu güncelle' : 'Başvuruyu gönder'}
           </button>
         </form>
-      </section>
+      </section>}
 
       {detail && (
         <>
@@ -544,7 +545,7 @@ export function EventApplicationPortal({
               <input
                 type="file"
                 accept="application/pdf,.pdf"
-                disabled={!registrationOpen || busy}
+                disabled={!detail.editable || busy}
                 onChange={(e) => handleDocumentUpload('transcript', e.target.files?.[0] ?? null)}
               />
             </div>
@@ -569,7 +570,7 @@ export function EventApplicationPortal({
               <input
                 type="file"
                 accept="application/pdf,.pdf"
-                disabled={!registrationOpen || busy}
+                disabled={!detail.editable || busy}
                 onChange={(e) =>
                   handleDocumentUpload('student_certificate', e.target.files?.[0] ?? null)
                 }

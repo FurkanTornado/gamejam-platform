@@ -471,7 +471,7 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
 
   await t.test('applicants cannot upload or delete after close or during review; organizer can delete', async () => {
     const doc = expect(await upload(b, 'transcript', pdf()), 201).document;
-    await pool.query('UPDATE events SET registration_close_date=current_date - 1 WHERE id=$1', [eventIds[0]]);
+    await pool.query("UPDATE events SET registration_close_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date - 1 WHERE id=$1", [eventIds[0]]);
     try {
       expect(await upload(b, 'transcript', pdf()), 400);
       assert.ok([400, 403].includes((await request(docPath(slugs[0], doc.id), { method: 'DELETE', cookie: b.cookie })).status));
@@ -702,7 +702,7 @@ test('G03: HTTP and PostgreSQL enforce application, private document, verificati
   )).rows[0];
   assert.deepEqual(delivery, { status: 'sent', deliveries: 1 });
 
-  await pool.query("UPDATE events SET registration_close_date = current_date - 1 WHERE id = $1", [eventIds[0]]);
+  await pool.query("UPDATE events SET registration_close_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Istanbul')::date - 1 WHERE id = $1", [eventIds[0]]);
   expect(await submit(a, 'a'), 400);
   expect(await request(appPath, { method: 'PATCH', cookie: a.cookie, body: input('a') }), 400);
   await pool.query("UPDATE events SET registration_close_date = NULL WHERE id = $1", [eventIds[0]]);

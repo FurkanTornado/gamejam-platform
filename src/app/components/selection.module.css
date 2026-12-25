@@ -1,0 +1,17 @@
+.panel { min-width: 0; }
+.panel label { display: block; margin: .65rem 0; }
+.panel input:not([type="hidden"]), .panel textarea, .panel select {
+  display: block;
+  box-sizing: border-box;
+  width: min(100%, 38rem);
+  padding: .5rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.panel button { margin: .35rem .5rem .35rem 0; cursor: pointer; }
+.panel button:disabled { cursor: default; }
+.panel :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.criterion { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem 1rem; }
+.criterion label { min-width: 0; }
