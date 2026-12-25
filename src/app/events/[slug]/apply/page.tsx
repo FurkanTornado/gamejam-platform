@@ -5,12 +5,17 @@ import {
   getOwnApplicationForEvent,
   getPublicEventApplicationConfig,
 } from '@/lib/applications/application-service';
+import { istanbulDay } from '@/lib/applications/istanbul-day.mjs';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { AppError } from '@/lib/errors/app-error';
 import { getVisitorEventBySlug } from '@/lib/events/event-service';
 import { EventApplicationPortal } from '@/app/components/event-application-portal';
+import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { SignOutButton } from '@/app/components/sign-out-button';
+import { SiteFooter } from '@/app/components/site-footer';
+import { SiteHeader } from '@/app/components/site-header';
+import styles from '@/app/components/applicant.module.css';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,53 +44,130 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
   }
 
   const principal = await getAuthenticatedPrincipal(await headers());
+  const themeVars = buildEventThemeVars(event.theme);
+  const todayTr = istanbulDay(new Date());
+
+  const notStartedYet = Boolean(
+    event.registrationOpenDate && todayTr < event.registrationOpenDate,
+  );
+  const alreadyClosed = Boolean(
+    event.registrationCloseDate && todayTr > event.registrationCloseDate,
+  );
+
+  const windowBadge = publicConfig.registrationOpen
+    ? { label: 'Başvurular açık', tone: 'success' as const }
+    : notStartedYet
+      ? { label: 'Henüz başlamadı', tone: 'pending' as const }
+      : { label: 'Başvuru süresi doldu', tone: 'neutral' as const };
+
+  const registrationClosedReason = notStartedYet && event.registrationOpenDate
+    ? `Başvurular ${formatEventDateTr(event.registrationOpenDate)} tarihinde (Türkiye saati) açılacaktır.`
+    : alreadyClosed && event.registrationCloseDate
+      ? `Son başvuru günü (${formatEventDateTr(event.registrationCloseDate)}, Türkiye saati) geçmiştir.`
+      : undefined;
 
   return (
-    <main className="site-shell organizer-shell">
-      <header className="site-header">
-        <Link className="brand" href="/">
-          Game Jam Platform
-        </Link>
-        <nav aria-label="Etkinlik gezinme">
-          <Link className="nav-link" href={`/events/${event.slug}`}>
-            Etkinlik detayı
-          </Link>
-          <Link className="nav-link" href="/">
-            Etkinlikler
-          </Link>
-          {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
-        </nav>
-      </header>
+    <>
+      <SiteHeader />
+      <main
+        id="icerik"
+        tabIndex={-1}
+        className={styles.scope}
+        style={themeVars}
+        data-event-slug={event.slug}
+      >
+        {event.theme.backgroundPath && (
+          <div className={styles.bgLayer} aria-hidden="true">
+            <img src={event.theme.backgroundPath} alt="" className={styles.bgImage} />
+            <div className={styles.bgScrim} />
+          </div>
+        )}
 
-      <section className="archive-intro editor-intro">
-        <p className="eyebrow">YEREL SENTETİK BAŞVURU · {event.year}</p>
-        <h1>{event.name} — Başvuru</h1>
-        <p>
-          E-posta sahipliği doğrulaması ve e-Devlet öğrenci belgesi manuel incelemesi ayrı
-          doğrulanır; gerçek OBS/e-Devlet entegrasyonu veya canlı e-posta gönderimi yoktur.
-        </p>
-      </section>
+        <div className={`container ${styles.wrap}`}>
+          <div className={styles.topbar}>
+            <div className={styles.topbarLinks}>
+              <Link className={styles.backLink} href={`/events/${event.slug}`}>
+                <span aria-hidden="true">←</span> Etkinlik detayı
+              </Link>
+            </div>
+            {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
+          </div>
 
-      {!principal ? (
-        <section className="management-panel sign-in-panel">
-          <h2>Başvuru için oturum açın</h2>
-          <p>
-            Başvuru oluşturmak, durum takip etmek ve özel belgelerinizi güvenle yüklemek için
-            etkin yerel hesabınızla giriş yapın.
-          </p>
-          <OrganizerSignInForm mode="applicant" eventSlug={event.slug} />
-        </section>
-      ) : (
-        <EventApplicationPortal
-          eventSlug={event.slug}
-          eventName={event.name}
-          categories={event.settings.categories.map((entry) => entry.name)}
-          config={publicConfig.config}
-          initialDetail={await getOwnApplicationForEvent(principal, slug)}
-          registrationOpen={publicConfig.registrationOpen}
-          initialVerifyToken={resolvedSearch.verifyToken ?? ''}
-        />
-      )}
-    </main>
+          <header className={styles.masthead}>
+            <div className={styles.mastheadTop}>
+              <p className={styles.eyebrow}>Başvuru · {event.year}</p>
+              <span className={`${styles.badge} ${styles[`badge_${windowBadge.tone}`]}`}>
+                {windowBadge.label}
+              </span>
+            </div>
+            <h1 className={styles.title}>{event.name}</h1>
+            <p className={styles.lead}>
+              Başvurunuzu bu sayfadan oluşturabilir, durumunuzu ve belgelerinizi takip
+              edebilirsiniz. E-posta doğrulaması ile öğrenci belgesi incelemesi ayrı ayrı yapılır.
+              Bu yerel sürümde dış e-posta gönderimi yapılmaz.
+            </p>
+
+            <dl className={styles.metaGrid}>
+              <div className={styles.metaItem}>
+                <dt className={styles.metaLabel}>Etkinlik tarihi</dt>
+                <dd className={styles.metaValue}>{formatEventDateTr(event.eventDate)}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt className={styles.metaLabel}>Son başvuru günü</dt>
+                <dd className={styles.metaValue}>
+                  {event.registrationCloseDate
+                    ? `${formatEventDateTr(event.registrationCloseDate)} (Türkiye saati)`
+                    : 'Tarih belirtilmedi'}
+                </dd>
+              </div>
+              {event.registrationOpenDate && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>Başvuru başlangıcı</dt>
+                  <dd className={styles.metaValue}>
+                    {formatEventDateTr(event.registrationOpenDate)} (Türkiye saati)
+                  </dd>
+                </div>
+              )}
+              {event.location && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>Yer</dt>
+                  <dd className={styles.metaValue}>{event.location}</dd>
+                </div>
+              )}
+            </dl>
+          </header>
+
+          {!principal ? (
+            <section className={styles.signInCard} aria-labelledby="giris-baslik">
+              <h2 id="giris-baslik" className={styles.cardTitle}>
+                Başvuru için oturum açın
+              </h2>
+              <p className={styles.cardSubtitle}>
+                Başvuru oluşturmak, belgelerinizi yüklemek ve güncel durumunuzu görmek için etkin
+                hesabınızla giriş yapın.
+              </p>
+              <OrganizerSignInForm mode="applicant" eventSlug={event.slug} />
+              <p className={styles.signInHints}>
+                Başvuru sırasında üniversite e-posta adresiniz (@ogr.balikesir.edu.tr veya
+                @baun.edu.tr), transkript PDF ve e-Devlet öğrenci belgesi PDF dosyalarınız
+                istenecektir.
+              </p>
+            </section>
+          ) : (
+            <EventApplicationPortal
+              eventSlug={event.slug}
+              eventName={event.name}
+              categories={event.settings.categories.map((entry) => entry.name)}
+              config={publicConfig.config}
+              initialDetail={await getOwnApplicationForEvent(principal, slug)}
+              registrationOpen={publicConfig.registrationOpen}
+              registrationClosedReason={registrationClosedReason}
+              initialVerifyToken={resolvedSearch.verifyToken ?? ''}
+            />
+          )}
+        </div>
+      </main>
+      <SiteFooter />
+    </>
   );
 }
