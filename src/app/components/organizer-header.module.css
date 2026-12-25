@@ -76,9 +76,9 @@
 
 .navLink {
   position: relative;
-  padding: 8px 11px;
+  padding: 8px 9px;
   border-radius: var(--radius-xs);
-  font-size: 0.89rem;
+  font-size: 0.86rem;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
@@ -215,14 +215,63 @@
   font-weight: 600;
 }
 
-@media (max-width: 1080px) {
+.eventNavBar {
+  background: var(--surface-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.eventNavInner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding-block: 6px;
+}
+
+.eventNavLink {
+  position: relative;
+  padding: 8px 11px;
+  border-radius: var(--radius-xs);
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.eventNavLink:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.eventNavLink[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.eventNavLink[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-primary);
+}
+
+@media (max-width: 1320px) {
   .areaTag {
     display: none;
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1180px) {
   .primaryNav {
+    display: none;
+  }
+
+  .eventNavBar {
     display: none;
   }
 

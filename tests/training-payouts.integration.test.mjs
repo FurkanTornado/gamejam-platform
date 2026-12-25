@@ -341,6 +341,58 @@ test('G02/G03 integration: attendance, training materials and payout invariants'
   assert.equal(panel.includes('localStorage'),false);
   assert.equal(panel.includes('sessionStorage'),false);
   assert.equal(panel.includes('console.log'),false);
+  // In-tab QR state helpers: single-use and strictly scoped to the event slug.
+  const req=createRequire(import.meta.url), Mod=req('node:module'), swc=req('next/dist/build/swc');
+  const prevTsx=Mod._extensions['.tsx'], prevCss=Mod._extensions['.css'];
+  let trainingPanelMod;
+  try{
+   Mod._extensions['.tsx']=(m,f)=>{
+    const {code}=swc.transformSync(readFileSync(f,'utf8'),{jsc:{parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}},target:'es2022'},module:{type:'commonjs'}});
+    m._compile(code,f);
+   };
+   Mod._extensions['.css']=(m)=>{m.exports=new Proxy({},{get:(_,p)=>String(p)});};
+   trainingPanelMod=req(join(root,'src/app/components/training-panel.tsx'));
+  }finally{
+   if(prevTsx)Mod._extensions['.tsx']=prevTsx;else delete Mod._extensions['.tsx'];
+   if(prevCss)Mod._extensions['.css']=prevCss;else delete Mod._extensions['.css'];
+  }
+  trainingPanelMod.clearPendingQrForTab();
+  trainingPanelMod.savePendingQrForTab('event-a','12','synth-qr-code');
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-a'),true);
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-b'),false);
+  // Wrong event does not receive the code and clears it.
+  assert.equal(trainingPanelMod.consumePendingQrForTab('event-b'),null);
+  assert.equal(trainingPanelMod.hasPendingQrForTab('event-a'),false);
+  // Matching event consumes once.
+  trainingPanelMod.savePendingQrForTab('event-a','12','synth-qr-code-2');
+  assert.deepEqual(trainingPanelMod.consumePendingQrForTab('event-a'),{trainingId:'12',code:'synth-qr-code-2'});
+  assert.equal(trainingPanelMod.consumePendingQrForTab('event-a'),null);
+
+  // QR form clearing and network error localization rules:
+  // 1) Connection error ("Failed to fetch") -> friendly Turkish message, code preserved (QR & manual).
+  const netMsg=trainingPanelMod.normalizeClientErrorMessage(new TypeError('Failed to fetch'));
+  assert.doesNotMatch(netMsg,/failed to fetch/i);
+  assert.match(netMsg,/Bağlantı kurulamadı/);
+  assert.equal(trainingPanelMod.shouldClearQrCode('other',true),false);
+  assert.equal(trainingPanelMod.shouldClearQrCode('other',false),false);
+  // 2) 5xx server error -> not treated as invalid/expired, code preserved (QR & manual).
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(500,{code:'INTERNAL',message:'İşlem tamamlanamadı.'}),false);
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(503,{code:'INVALID_TOKEN',message:'QR kodu geçersiz veya yenilenmiş.'}),false);
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(502,null),false);
+  // 3) Expired QR (400 VALIDATION_ERROR) -> cleared only when code came from QR prefill.
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(400,{code:'VALIDATION_ERROR',message:'QR kodunun süresi dolmuştur; yoklama oluşturulmadı.'}),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',true),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',false),false);
+  // 4) Wrong / renewed code (400 INVALID_TOKEN) -> manual typo preserved, QR prefill cleared.
+  assert.equal(trainingPanelMod.isDefinitiveQrInvalidOrExpiredError(400,{code:'INVALID_TOKEN',message:'QR kodu geçersiz veya yenilenmiş.'}),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',false),false);
+  assert.equal(trainingPanelMod.shouldClearQrCode('invalid_or_expired',true),true);
+  // 5) Successful save -> cleared in both cases.
+  assert.equal(trainingPanelMod.shouldClearQrCode('success',true),true);
+  assert.equal(trainingPanelMod.shouldClearQrCode('success',false),true);
+  assert.ok(panel.includes('shouldClearQrCode(outcome, fromQrPrefill)'));
+  assert.ok(panel.includes('isDefinitiveQrInvalidOrExpiredError(response.status, result?.error)'));
+  assert.ok(panel.includes('normalizeClientErrorMessage(e)'));
  });
 
  await t.test('P02 regresyon 1: bozuk/yanlış biçimli PDF isteği 400 döner, 401/403/404 ve beklenmeyen 500 korunur',async()=>{

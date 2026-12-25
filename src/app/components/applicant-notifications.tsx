@@ -20,8 +20,8 @@ export function ApplicantNotifications({ messages }: Props) {
             Bildirim Geçmişi
           </h2>
           <p className={styles.cardSubtitle}>
-            Başvurunuzla ilgili oluşturulan bildirim kayıtları aşağıda listelenir. Bu ortamda dış
-            e-posta gönderimi yapılmaz; kayıtlar uygulama içinde tutulur.
+            Başvurunuzla ilgili bildirimler burada listelenir. Bu sürümde dış e-posta
+            gönderilmez; bildirimleri buradan takip edebilirsiniz.
           </p>
         </div>
       </div>

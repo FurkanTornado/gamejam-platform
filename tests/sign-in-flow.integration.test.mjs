@@ -63,14 +63,59 @@ async function authRequest(baseUrl, path, { method = 'GET', cookie, ip, body } =
   return { response, text, json, cookie: cookieFrom(response) };
 }
 
-test('sign-in return targets keep organizer default and return applicants to their event form', () => {
+test('sign-in return targets keep organizer default and return applicants to allowed event sections', () => {
   assert.equal(getSignInReturnTo(), '/organizer/events');
   assert.equal(getSignInReturnTo('organizer'), '/organizer/events');
+  assert.equal(getSignInReturnTo('organizer', 'yerel-game-jam-yayinlandi', 'training'), '/organizer/events');
   assert.equal(
     getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi'),
     '/events/yerel-game-jam-yayinlandi/apply',
   );
-  assert.equal(getSignInReturnTo('applicant', 'invalid/slug'), '/organizer/events');
+  for (const section of ['apply', 'participation', 'training', 'payouts']) {
+    assert.equal(
+      getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi', section),
+      `/events/yerel-game-jam-yayinlandi/${section}`,
+      `allowed section ${section} should return to its own page`,
+    );
+  }
+  // Reject external URLs, protocol-relative URLs, backslashes, encoded paths, unknown sections, and invalid slugs.
+  for (const badSlug of [
+    'invalid/slug',
+    'https://evil.example',
+    'http://evil.example/x',
+    '//evil.example',
+    'a\\b',
+    'slug%2fevil',
+    'slug%23frag',
+    'slug?next=/evil',
+    'UPPERCASE',
+    '',
+    'a'.repeat(121),
+    '../organizer/events',
+    'yerel game jam',
+  ]) {
+    assert.equal(getSignInReturnTo('applicant', badSlug, 'training'), '/organizer/events', `bad slug: ${badSlug}`);
+  }
+  for (const badSection of [
+    'https://evil.example',
+    '//evil.example',
+    'apply\\evil',
+    '%2fapply',
+    'apply%3fnext=1',
+    'apply?next=https://evil.example',
+    'apply#training=1&code=x',
+    'unknown',
+    'admin',
+    '__proto__',
+    'toString',
+    '',
+  ]) {
+    assert.equal(
+      getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi', badSection),
+      '/organizer/events',
+      `bad section: ${badSection}`,
+    );
+  }
 });
 
 test('synthetic applicant and organizer sign-in retain session and event authorization behavior', async (t) => {

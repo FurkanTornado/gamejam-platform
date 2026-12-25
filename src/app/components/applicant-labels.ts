@@ -89,7 +89,7 @@ const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
 const NOTIFICATION_STATUS_META: Record<string, StatusMeta> = {
   pending: { label: 'Kayıt oluşturuldu', tone: 'pending' },
   processing: { label: 'İşleniyor', tone: 'pending' },
-  sent: { label: 'Uygulama kutusunda', tone: 'success' },
+  sent: { label: 'Uygulama içinde', tone: 'success' },
   retry_scheduled: { label: 'Yeniden denenecek', tone: 'pending' },
   failed: { label: 'İletilemedi', tone: 'danger' },
 };
@@ -142,8 +142,19 @@ export function getNotificationStatusMeta(status: string): StatusMeta {
 }
 
 export function getMailboxLabel(channel: string): string {
+  if (channel === 'event_notification') return 'Uygulama içi bildirim';
   const entry = BAUN_MAILBOX_CHANNELS[channel as BaunMailboxChannel];
   return entry ? entry.label : 'Üniversite posta kutusu';
+}
+
+export function getMailboxNote(channel: string): string {
+  if (channel === 'baun_outlook') {
+    return 'Bu adres Outlook posta kutusunu kullanır; @baun.edu.tr ile otomatik bağlantı yoktur.';
+  }
+  if (channel === 'baun_student_mail') {
+    return 'Bu adres BAÜN Öğrenci Mail (ogrenci.baun.edu.tr) posta kutusunu kullanır; @ogr.balikesir.edu.tr ile otomatik bağlantı yoktur.';
+  }
+  return 'Bu sürümde dış e-posta gönderilmez; bildirimler uygulama içinde gösterilir.';
 }
 
 export function getDocumentKindTitle(kind: DocumentKind): string {
@@ -226,9 +237,9 @@ export function getNextStepInfo(
 
   if (app.applicationStatus === 'accepted') {
     return {
-      title: 'Katılım davetinizi yanıtlayın',
+      title: 'Katılım durumunuzu kontrol edin',
       description:
-        'Başvurunuz kabul edildi. Katılım sayfasından son yanıt tarihini görüp onaylayabilir veya reddedebilirsiniz.',
+        'Başvurunuz kabul edildi. Bekleyen bir davetiniz varsa katılım sayfasından yanıtlayabilir; yanıtladıysanız güncel durumunuzu oradan görebilirsiniz.',
       tone: 'success',
       actionLabel: 'Katılım sayfasına git',
       actionHref: `/events/${encodeURIComponent(eventSlug)}/participation`,
@@ -335,7 +346,7 @@ export function getNextStepInfo(
     return {
       title: 'Belgeleriniz inceleme bekliyor',
       description:
-        'Başvurunuz, e-posta doğrulamanız ve belgeleriniz alındı. Organizatör ekibi öğrenci belgenizi manuel olarak kontrol edecektir.',
+        'Başvurunuz, e-posta doğrulamanız ve belgeleriniz alındı. Organizatör ekibi öğrenci belgenizi kontrol edecektir.',
       tone: 'pending',
     };
   }
