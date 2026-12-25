@@ -1,3 +1,4 @@
+import { lockEvent } from '@/lib/selection/selection-repository';
 import { getDatabasePool } from '@/lib/db/pool';
 import { insertAuditLog } from '@/lib/auth/auth-repository';
 import { authorizeEventAction } from '@/lib/auth/authorization-service';
@@ -202,7 +203,13 @@ export async function submitOwnApplicationForEvent(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
 
+    await lockEvent(client, event.id);
+    const lockedEvent = await findManagedEventBySlug(event.slug, client);
+    if (!lockedEvent || !lockedEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
+    assertWithinRegistrationWindow(lockedEvent);
+    validateApplicationInput(rawPayload, lockedEvent, config);
     const existing = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (existing) {
       throw new AppError('CONFLICT', 'Bu etkinlik için zaten bir başvurunuz bulunuyor.');
@@ -332,7 +339,13 @@ export async function updateOwnApplicationForEvent(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
 
+    await lockEvent(client, event.id);
+    const lockedEvent = await findManagedEventBySlug(event.slug, client);
+    if (!lockedEvent || !lockedEvent.settings.visibility.public) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
+    assertWithinRegistrationWindow(lockedEvent);
+    validateApplicationInput(rawPayload, lockedEvent, config);
     const existing = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (!existing) {
       throw new AppError('NOT_FOUND', 'Güncellenecek başvuru bulunamadı.');
@@ -467,6 +480,7 @@ export async function resendOwnApplicationEmailVerification(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
 
     const application = await lockApplicationByEventAndUser(client, event.id, principal.userId);
     if (!application) {
@@ -568,6 +582,7 @@ export async function verifyOwnApplicationEmailToken(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
 
     const locked = await lockEmailVerificationTokenByHash(client, tokenHash, event.id);
     if (!locked) {
@@ -714,10 +729,14 @@ export async function reviewApplicationStudentStatus(
 
   try {
     await client.query('BEGIN');
+    await lockEvent(client, event.id);
 
     const application = await lockApplicationByIdInEvent(client, event.id, applicationId);
     if (!application) {
       throw new AppError('NOT_FOUND', 'Başvuru bu etkinlikte bulunamadı.');
+    }
+    if (application.applicantUserId === principal.userId) {
+      throw new AppError('FORBIDDEN', 'Kendi başvurunuzun öğrencilik durumuna karar veremezsiniz.');
     }
     if (!sameStudentReviewIdentity(application, identity)) {
       throw new AppError('CONFLICT', 'Başvuranın kimlik bilgileri değişti. Yenilenen listeyi inceleyin.');

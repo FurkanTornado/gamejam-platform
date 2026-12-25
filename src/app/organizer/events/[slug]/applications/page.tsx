@@ -50,6 +50,7 @@ export default async function OrganizerEventApplicationsPage({ params }: PagePro
             Game Jam Platform
           </Link>
           <nav aria-label="Organizatör gezinme">
+            <Link className="nav-link" href={`/organizer/events/${event.slug}/selection`}>Aday seçimi</Link>
             <Link className="nav-link" href={`/organizer/events/${event.slug}`}>
               Etkinlik ayarları
             </Link>

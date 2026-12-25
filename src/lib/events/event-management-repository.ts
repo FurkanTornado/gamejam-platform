@@ -1,3 +1,5 @@
+import { validateCategoryUpdate } from '@/lib/selection/selection-repository';
+import { AppError } from '@/lib/errors/app-error';
 import type { PoolClient } from 'pg';
 import { getDatabasePool } from '@/lib/db/pool';
 import type { EventDraftInput, EventSettings, EventStatus, EventTheme, GameJamEvent } from '@/lib/events/event';
@@ -200,6 +202,10 @@ export async function updateManagedEvent(
     const current = currentResult.rows[0];
     if (!current) {
       throw new Error('Authorized event disappeared before update.');
+    }
+
+    if (!(await validateCategoryUpdate(client, current.id, input.settings.categories))) {
+      throw new AppError('CONFLICT', 'Başvurusu olan kategori değiştirilemez veya kontenjan kullanılan yerin altına indirilemez.');
     }
 
     await client.query(
