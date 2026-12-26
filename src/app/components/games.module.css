@@ -41,6 +41,11 @@
 .conflictBox { display: grid; gap: 10px; margin-block: 14px; padding: 14px 16px; border: 1px solid #b22b3e; border-radius: var(--radius-xs); background: #8b1e2d18; color: var(--text-primary); }
 .conflictBox p { margin: 0; }
 .conflictTitle { font-weight: 700; }
+.conflictValues { display: grid; gap: 10px; }
+.conflictField { display: grid; grid-template-columns: minmax(110px,.6fr) repeat(2,minmax(0,1fr)); gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.conflictField > div { min-width: 0; }
+.conflictField span { color: var(--text-muted); font-size: .8rem; font-weight: 650; }
+.conflictField p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .progress { display: grid; gap: 8px; margin-block: 14px; }
 .progress progress { width: 100%; }
 .fileList { padding: 0; list-style: none; }
@@ -64,4 +69,4 @@
 .screen iframe { display: block; width: 100%; height: 100%; min-height: 280px; border: 0; background: #08090f; }
 @media (max-width: 800px) { .grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .hero { grid-template-columns: 1fr; gap: 22px; } }
 @media (max-width: 560px) { .page,.detail { padding-inline: 16px; } .grid,.screens { grid-template-columns: 1fr; } .screen { min-height: 220px; } }
-@media (max-width: 620px) { .formGrid,.uploadGrid,.pinRow { grid-template-columns: 1fr; } .panel,.organizerCard { padding: 16px; } }
+@media (max-width: 620px) { .formGrid,.uploadGrid,.pinRow,.conflictField { grid-template-columns: 1fr; } .panel,.organizerCard { padding: 16px; } }
