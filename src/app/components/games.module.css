@@ -18,9 +18,9 @@
 .cardAction { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border-subtle); font-weight: 650; }
 .detail { max-width: 1080px; margin: 0 auto; padding: 36px 20px 80px; }
 .hero { display: grid; grid-template-columns: 1.15fr .85fr; gap: 34px; align-items: center; }
-.heroMedia { overflow: hidden; border-radius: var(--radius-md); aspect-ratio: 16/10; background: linear-gradient(135deg,#1e2757,#6746ab 55%,#ed9875); }
+.heroMedia { display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-md); aspect-ratio: 16/10; background: linear-gradient(135deg,#1e2757,#6746ab 55%,#ed9875); }
 .heroMedia img { width: 100%; height: 100%; object-fit: cover; }
-.hero h1 { margin: 8px 0; font-size: clamp(2rem,5vw,4rem); letter-spacing: -.04em; }
+.heroTitle { margin: 8px 0; font-size: clamp(2rem,5vw,4rem); letter-spacing: -.04em; }
 .muted { color: var(--text-muted); line-height: 1.7; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .button, .secondary { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: 9px 16px; border-radius: var(--radius-xs); border: 1px solid var(--border-strong); font: inherit; font-weight: 700; color: var(--text-primary); background: var(--surface-card); cursor: pointer; }
@@ -49,6 +49,13 @@
 .organizerHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .organizerHeading h2 { margin: 4px 0; overflow-wrap: anywhere; }
 .statusBadge { border: 1px solid var(--border-subtle); border-radius: 999px; padding: 5px 10px; font-size: .78rem; }
+.prevBadge { border: 1px solid var(--accent-primary); border-radius: 999px; padding: 5px 10px; background: var(--accent-soft); color: var(--text-primary); font-size: .78rem; font-weight: 700; }
+.versionItem { flex-direction: column; align-items: stretch !important; }
+.versionSummaryRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.versionDetail { width: 100%; margin-top: 12px; padding: 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-canvas); }
+.versionDetail .detail { padding: 0; }
+.downloadBox { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-subtle); }
+.downloadBox h4 { margin: 0 0 8px; }
 .pinRow { display: grid; grid-template-columns: minmax(140px,1fr) minmax(160px,1fr) auto; align-items: end; gap: 10px; margin-top: 16px; }
 .screen { width: 100%; aspect-ratio: 16/9; min-height: 280px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: #08090f; overflow: hidden; }
 .screen iframe { display: block; width: 100%; height: 100%; min-height: 280px; border: 0; background: #08090f; }

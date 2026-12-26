@@ -14,7 +14,7 @@ export function GamePlayer({ title, publicReference }: { title: string; publicRe
         <button className={styles.secondary} type="button" onClick={() => { setPlaying(false); requestAnimationFrame(() => startButton.current?.focus()); }}>Oyundan çık</button>
       </div>
       <div className={styles.screen}>
-        <iframe key={restart} ref={frame} src={source} title={`${title} oynanışı`} sandbox="allow-scripts allow-pointer-lock" allow="fullscreen; gamepad; pointer-lock" referrerPolicy="no-referrer" />
+        <iframe key={restart} ref={frame} src={source} title={`${title} oynanışı`} sandbox="allow-scripts allow-pointer-lock" allow="fullscreen; gamepad" referrerPolicy="no-referrer" />
       </div>
     </>}</section>;
 }
