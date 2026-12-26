@@ -4,8 +4,20 @@ import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, cp } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from 'dotenv';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+
+export function loadLocalEnv() {
+  config({ path: '.env.local', override: false, quiet: true });
+}
+
+export function logBackupContext(label, databaseName, directories) {
+  console.info(`${label} — veritabanı: ${databaseName}`);
+  console.info(
+    `Özel klasörler: documents=${directories.documents}, games=${directories.games}, social=${directories.social}`,
+  );
+}
 
 export function storageDirectories() {
   return {
@@ -23,11 +35,17 @@ export function storageDirectories() {
 
 export function parseDatabaseUrl(value = process.env.DATABASE_URL) {
   if (!value) throw new Error('DATABASE_URL ayarlanmalı.');
-  const url = new URL(value);
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('DATABASE_URL geçerli bir PostgreSQL adresi olmalı.');
+  }
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('DATABASE_URL PostgreSQL adresi olmalı.');
   const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
   if (!database) throw new Error('DATABASE_URL veritabanı adını içermeli.');
   return {
+    database,
     args: ['--host', url.hostname || 'localhost', '--port', url.port || '5432', '--username', decodeURIComponent(url.username), '--dbname', database],
     env: {
       PGPASSWORD: decodeURIComponent(url.password),

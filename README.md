@@ -29,6 +29,16 @@ npm exec --yes -- pnpm@10.34.10 db:seed:demo
 
 Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenini (10–128 karakter) verin; ayarlanmazsa hesaplar girişe kapalı oluşturulur. Parolayı koda veya depoya yazmayın. Demo verisini kaldırmak için `npm exec --yes -- pnpm@10.34.10 db:seed:demo -- --kaldir` çalıştırın.
 
+| E-posta | Rol | Etkinlikler | Yapabildikleri |
+| --- | --- | --- | --- |
+| `demo-organizer@gamejam.invalid` | Organizatör | `demo-basvuru-acik`, `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Etkinlik, başvuru/seçim, eğitim, hakediş, takım, yarışma, oyun yayını, jüri, sonuç, belge, duyuru, sosyal alan, bütçe ve rapor yönetimi |
+| `demo-instructor@gamejam.invalid` | Eğitmen | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Eğitim oturumları, yoklama ve kişisel hakediş ekranlarını görüntüleme |
+| `demo-jury@gamejam.invalid` | Jüri | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Yarışması süren etkinlikte sabitlenmiş teslim oyununu değerlendirme |
+| `demo-participant@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı, görev/devlog, teslim edilmiş oyun, duyuru/sosyal alan ve arşivde birincilik/katılım belgesi |
+| `demo-participant-2@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Fener Stüdyo takım alanı, teslim bekleyen oyun taslağı ve arşivde ikincilik/katılım belgesi |
+| `demo-participant-3@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı (yarışma) ve arşivde Martı Stüdyo / halk favorisi katılım belgesi |
+| `demo-applicant@gamejam.invalid` | Aday (başvurusuz) | `demo-basvuru-acik` | Henüz başvurusu yoktur; açık başvuru formunu doğrudan deneyebilir |
+
 ### Yedekleme ve geri yükleme
 
 Yedek, PostgreSQL dökümünü ve özel belge, oyun, sosyal dosya klasörlerini tek, yalnız kullanıcı tarafından okunabilen klasöre alır. Varsayılan hedef `.local-backups/` içindedir ve Git tarafından yok sayılır. Dışarıda başka bir hedef verilebilir:
@@ -38,7 +48,7 @@ node scripts/backup.mjs [yedek-klasörü]
 node scripts/restore.mjs <yedek-klasörü>
 ```
 
-Her iki komut `DATABASE_URL` kullanır. Geri yükleme için hedef veritabanı ve `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR` ile seçilen üç klasör boş olmalıdır. Özet uyuşmazlığında, dolu hedefte veya Git takibindeki hedefte işlem durur. Komutların çalışacağı makinede PostgreSQL 18 `pg_dump` ve `pg_restore` bulunmalıdır.
+Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen değerler önceliklidir. Çalışırken kullanılan veritabanı adını ve üç özel dosya klasörünü yazar; parola ve bağlantı dizesi yazmaz. Geri yükleme için hedef veritabanı ve `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR` ile seçilen üç klasör boş olmalıdır. Özet uyuşmazlığında, dolu hedefte veya Git takibindeki hedefte işlem durur. Komutların çalışacağı makinede PostgreSQL 18 `pg_dump` ve `pg_restore` bulunmalıdır.
 
 ### İlgili ortam değişkenleri
 

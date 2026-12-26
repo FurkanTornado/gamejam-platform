@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertRealDirectory, copyRestoredDirectories, databaseIsEmpty, isDirectoryEmpty, parseDatabaseUrl, runPg, storageDirectories, verifyBackup } from './backup-common.mjs';
+import { assertRealDirectory, copyRestoredDirectories, databaseIsEmpty, isDirectoryEmpty, loadLocalEnv, logBackupContext, parseDatabaseUrl, runPg, storageDirectories, verifyBackup } from './backup-common.mjs';
 
 async function main() {
+  loadLocalEnv();
   const backupDirectory = path.resolve(process.argv[2] ?? '');
   if (!process.argv[2]) throw new Error('Kullanım: node scripts/restore.mjs <yedek-klasörü>');
   const manifest = await verifyBackup(backupDirectory);
@@ -12,9 +13,9 @@ async function main() {
     if (!await isDirectoryEmpty(target)) throw new Error('Tüm özel dosya klasörleri boş olmalı; hiçbir şey değiştirilmedi.');
   }
   const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL ayarlanmalı.');
-  if (!await databaseIsEmpty(connectionString)) throw new Error('Hedef veritabanı boş olmalı; hiçbir şey değiştirilmedi.');
   const db = parseDatabaseUrl(connectionString);
+  logBackupContext('Geri yükleme başlıyor', db.database, targets);
+  if (!await databaseIsEmpty(connectionString)) throw new Error('Hedef veritabanı boş olmalı; hiçbir şey değiştirilmedi.');
   runPg('pg_restore', [...db.args, '--no-owner', '--no-privileges', '--exit-on-error', '--single-transaction', path.join(backupDirectory, manifest.database)], db.env);
   await copyRestoredDirectories(backupDirectory, manifest, targets);
   console.info(`Geri yükleme tamamlandı: ${Object.keys(targets).length} özel klasör, ${manifest.files.length} dosya.`);
