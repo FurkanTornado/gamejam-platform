@@ -32,6 +32,15 @@ export type ComparisonRow = {
   training_minutes: number;
   team_count: number;
   submitted_team_count: number;
+  valid_vote_count: number;
   income_cents: string;
   expense_cents: string;
+};
+
+export type JuryReportCounts = {
+  assignedEvaluations: number;
+  completedEvaluations: number;
+  evaluatedGames: number;
+  validVotes: number;
+  invalidVotes: number;
 };

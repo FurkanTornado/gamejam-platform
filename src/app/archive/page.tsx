@@ -4,8 +4,7 @@ import { EventCard } from '@/app/components/event-card';
 import { RevealOnScroll } from '@/app/components/reveal-on-scroll';
 import { SiteFooter } from '@/app/components/site-footer';
 import { SiteHeader } from '@/app/components/site-header';
-import type { GameJamEvent } from '@/lib/events/event';
-import { listArchivedEvents } from '@/lib/events/event-service';
+import { listArchiveEvents, parseArchiveSearch } from '@/lib/archive/archive-service';
 import styles from '@/app/archive/page.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -15,19 +14,26 @@ export const metadata: Metadata = {
   description: 'Tamamlanmış game jam etkinliklerinin kalıcı arşivi.',
 };
 
-function groupByYear(events: GameJamEvent[]): Array<[number, GameJamEvent[]]> {
-  const groups = new Map<number, GameJamEvent[]>();
-  for (const event of events) {
-    const existing = groups.get(event.year) ?? [];
-    existing.push(event);
-    groups.set(event.year, existing);
-  }
-  return [...groups.entries()].sort((a, b) => b[0] - a[0]);
+type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+function pageHref(page: number, search: ReturnType<typeof parseArchiveSearch>): string {
+  const query = new URLSearchParams();
+  if (search.year !== null) query.set('year', String(search.year));
+  if (search.query) query.set('q', search.query);
+  if (page > 1) query.set('page', String(page));
+  const suffix = query.toString();
+  return '/archive' + (suffix ? '?' + suffix : '');
 }
 
-export default async function ArchivePage() {
-  const events = await listArchivedEvents();
-  const yearGroups = groupByYear(events);
+export default async function ArchivePage({ searchParams }: PageProps) {
+  const search = parseArchiveSearch(await searchParams);
+  const result = await listArchiveEvents(search);
+  const yearGroups = new Map<number, typeof result.events>();
+  for (const event of result.events) {
+    const items = yearGroups.get(event.year) ?? [];
+    items.push(event);
+    yearGroups.set(event.year, items);
+  }
 
   return (
     <>
@@ -45,22 +51,32 @@ export default async function ArchivePage() {
                   Tamamlanmış game jam etkinlikleri, yıllara göre gruplanmış biçimde ve kendi görünümleri korunarak burada saklanır.
                 </p>
               </div>
-              {events.length > 0 && (
-                <span className={styles.totalCount}>{events.length} kayıtlı etkinlik</span>
-              )}
+              <span className={styles.totalCount}>{result.total} kayıtlı etkinlik</span>
             </div>
+            <form className={styles.filters} method="get" aria-label="Arşiv süzgeçleri">
+              <label>
+                Etkinlik adı
+                <input name="q" type="search" maxLength={120} defaultValue={search.query} placeholder="Etkinlik ara" />
+              </label>
+              <label>
+                Yıl
+                <select name="year" defaultValue={search.year === null ? '' : String(search.year)}>
+                  <option value="">Tüm yıllar</option>
+                  {result.years.map((year) => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>
+              <button className="btn btn-primary" type="submit">Ara</button>
+              <Link className="btn btn-ghost" href="/archive">Temizle</Link>
+            </form>
           </div>
         </section>
 
         <section className={`container ${styles.content}`} aria-label="Arşivlenmiş etkinlikler">
-          {yearGroups.length > 0 ? (
-            yearGroups.map(([year, items]) => {
-              const gridClass =
-                items.length === 1
-                  ? `${styles.grid} ${styles.gridSingle}`
-                  : items.length === 2
-                    ? `${styles.grid} ${styles.gridTwo}`
-                    : styles.grid;
+          {result.events.length > 0 ? (
+            [...yearGroups.entries()].sort((a, b) => b[0] - a[0]).map(([year, items]) => {
+              const gridClass = items.length === 1
+                ? `${styles.grid} ${styles.gridSingle}`
+                : items.length === 2 ? `${styles.grid} ${styles.gridTwo}` : styles.grid;
               return (
                 <RevealOnScroll key={year} className={styles.yearGroup}>
                   <section aria-labelledby={`year-${year}`}>
@@ -69,9 +85,7 @@ export default async function ArchivePage() {
                       <span className={styles.yearCount}>{items.length} etkinlik</span>
                     </div>
                     <div className={gridClass} style={{ marginTop: 20 }}>
-                      {items.map((event) => (
-                        <EventCard key={event.id} event={event} archived />
-                      ))}
+                      {items.map((event) => <EventCard key={event.id} event={event} archived />)}
                     </div>
                   </section>
                 </RevealOnScroll>
@@ -79,14 +93,21 @@ export default async function ArchivePage() {
             })
           ) : (
             <div className={styles.emptyState}>
-              <h2 className={styles.emptyTitle}>Arşiv henüz boş</h2>
-              <p className={styles.emptyText}>
-                Tamamlanan etkinlikler yayın süreci sona erdiğinde burada birikecek.
-              </p>
-              <Link className="btn" href="/">
-                Yayındaki etkinliklere dön
-              </Link>
+              <h2 className={styles.emptyTitle}>Bu süzgeçte etkinlik bulunamadı</h2>
+              <p className={styles.emptyText}>Yıl veya ad aramasını değiştirip yeniden deneyin.</p>
+              <Link className="btn btn-ghost" href="/archive">Tüm arşivi göster</Link>
             </div>
+          )}
+          {result.pageCount > 1 && (
+            <nav className={styles.pagination} aria-label="Arşiv sayfaları">
+              {result.page > 1
+                ? <Link className="btn btn-ghost" rel="prev" href={pageHref(result.page - 1, search)}>Önceki</Link>
+                : <span />}
+              <span aria-current="page">Sayfa {result.page} / {result.pageCount}</span>
+              {result.page < result.pageCount
+                ? <Link className="btn btn-ghost" rel="next" href={pageHref(result.page + 1, search)}>Sonraki</Link>
+                : <span />}
+            </nav>
           )}
         </section>
       </main>

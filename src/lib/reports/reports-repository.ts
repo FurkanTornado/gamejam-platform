@@ -218,6 +218,49 @@ export async function getDeliveryReport(db: Db, eventId: string, filters: Report
   };
 }
 
+export async function getJuryReportCounts(db: Db, eventId: string) {
+  const [evaluations, votes] = await Promise.all([
+    db.query<{ assigned: number; completed: number; evaluated_games: number }>(
+      `WITH targets AS (
+         SELECT DISTINCT assignment.jury_user_id, game.id AS game_id
+         FROM event_jury_assignments assignment
+         JOIN event_games game
+           ON game.event_id = assignment.event_id
+          AND (assignment.scope = 'all' OR game.id = assignment.game_id)
+         WHERE assignment.event_id = $1::bigint
+           AND assignment.active
+           AND game.pinned_version_id IS NOT NULL
+           AND NOT game.is_demo
+       ), completed AS (
+         SELECT target.jury_user_id, target.game_id
+         FROM targets target
+         JOIN event_jury_evaluations evaluation
+           ON evaluation.event_id = $1::bigint
+          AND evaluation.game_id = target.game_id
+          AND evaluation.jury_user_id = target.jury_user_id
+          AND evaluation.status = 'submitted'
+       )
+       SELECT (SELECT count(*)::int FROM targets) AS assigned,
+              (SELECT count(*)::int FROM completed) AS completed,
+              (SELECT count(DISTINCT game_id)::int FROM completed) AS evaluated_games`,
+      [eventId],
+    ),
+    db.query<{ valid: number; invalid: number }>(
+      `SELECT count(*) FILTER (WHERE status = 'valid')::int AS valid,
+              count(*) FILTER (WHERE status = 'invalidated')::int AS invalid
+       FROM event_public_votes WHERE event_id = $1::bigint`,
+      [eventId],
+    ),
+  ]);
+  return {
+    assignedEvaluations: evaluations.rows[0]?.assigned ?? 0,
+    completedEvaluations: evaluations.rows[0]?.completed ?? 0,
+    evaluatedGames: evaluations.rows[0]?.evaluated_games ?? 0,
+    validVotes: votes.rows[0]?.valid ?? 0,
+    invalidVotes: votes.rows[0]?.invalid ?? 0,
+  };
+}
+
 export async function getBudgetReport(db: Db, eventId: string, eventSlug: string) {
   const data = await fetchBudgetDashboardData(db, eventId, eventSlug);
   return data.summary;
@@ -240,6 +283,7 @@ export async function getComparisonRows(db: Db, eventIds: string[]) {
     training_minutes: number;
     team_count: number;
     submitted_team_count: number;
+    valid_vote_count: number;
     income_cents: string;
     expense_cents: string;
   }>(
@@ -249,6 +293,7 @@ export async function getComparisonRows(db: Db, eventIds: string[]) {
     ' training AS (SELECT event_id, SUM(planned_minutes)::int AS training_minutes FROM training_sessions WHERE event_id IN (SELECT id FROM selected_events) AND status <> \u0027cancelled\u0027 GROUP BY event_id),' +
     ' teams AS (SELECT event_id, COUNT(*) FILTER (WHERE active)::int AS team_count FROM event_teams WHERE event_id IN (SELECT id FROM selected_events) GROUP BY event_id),' +
     ' games AS (SELECT game.event_id, COUNT(DISTINCT game.team_id) FILTER (WHERE version.id IS NOT NULL)::int AS submitted_team_count FROM event_games game LEFT JOIN event_game_versions version ON version.event_id = game.event_id AND version.game_id = game.id WHERE game.event_id IN (SELECT id FROM selected_events) AND game.is_demo = false GROUP BY game.event_id),' +
+    ' votes AS (SELECT event_id, COUNT(*) FILTER (WHERE status = \u0027valid\u0027)::int AS valid_votes FROM event_public_votes WHERE event_id IN (SELECT id FROM selected_events) GROUP BY event_id),' +
     ' items AS (SELECT event_id, SUM(actual_amount_cents) FILTER (WHERE direction = \u0027income\u0027)::numeric AS income, SUM(actual_amount_cents) FILTER (WHERE direction = \u0027expense\u0027)::numeric AS expense FROM event_budget_items WHERE event_id IN (SELECT id FROM selected_events) GROUP BY event_id),' +
     ' sponsors AS (SELECT event_id, SUM(cash_amount_cents)::numeric AS income FROM event_sponsors WHERE event_id IN (SELECT id FROM selected_events) GROUP BY event_id),' +
     ' catering AS (SELECT event_id, SUM(total_amount_cents)::numeric AS expense FROM event_catering_items WHERE event_id IN (SELECT id FROM selected_events) GROUP BY event_id),' +
@@ -257,12 +302,12 @@ export async function getComparisonRows(db: Db, eventIds: string[]) {
     ' COALESCE(app.applications, 0)::int AS applications, COALESCE(app.accepted, 0)::int AS accepted,' +
     ' CASE WHEN COALESCE(att.denominator, 0) = 0 THEN NULL ELSE ROUND(att.attended * 100 / att.denominator, 2)::float END AS attendance_rate,' +
     ' COALESCE(training.training_minutes, 0)::int AS training_minutes, COALESCE(teams.team_count, 0)::int AS team_count,' +
-    ' COALESCE(games.submitted_team_count, 0)::int AS submitted_team_count,' +
+    ' COALESCE(games.submitted_team_count, 0)::int AS submitted_team_count, COALESCE(votes.valid_votes, 0)::int AS valid_vote_count,' +
     ' (COALESCE(items.income, 0) + COALESCE(sponsors.income, 0))::text AS income_cents,' +
     ' (COALESCE(items.expense, 0) + COALESCE(catering.expense, 0) + COALESCE(payouts.expense, 0))::text AS expense_cents' +
     ' FROM selected_events event LEFT JOIN app ON app.event_id = event.id LEFT JOIN att ON att.event_id = event.id' +
     ' LEFT JOIN training ON training.event_id = event.id LEFT JOIN teams ON teams.event_id = event.id' +
-    ' LEFT JOIN games ON games.event_id = event.id LEFT JOIN items ON items.event_id = event.id' +
+    ' LEFT JOIN games ON games.event_id = event.id LEFT JOIN votes ON votes.event_id = event.id LEFT JOIN items ON items.event_id = event.id' +
     ' LEFT JOIN sponsors ON sponsors.event_id = event.id LEFT JOIN catering ON catering.event_id = event.id LEFT JOIN payouts ON payouts.event_id = event.id' +
     ' ORDER BY event.event_year DESC, event.name',
     [eventIds],

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { EventExperience } from '@/app/components/event-experience';
 import { listPublicSponsorsForEventSlug } from '@/lib/budget/budget-repository';
+import { getArchiveDetails } from '@/lib/archive/archive-service';
 import { getVisitorEventBySlug } from '@/lib/events/event-service';
 import styles from '@/app/components/w05-panels.module.css';
 
@@ -26,10 +27,14 @@ export default async function EventDetailPage({ params }: EventDetailPageProps) 
   const { slug } = await params;
   const event = await getVisitorEventBySlug(slug);
   if (!event) notFound();
-  const publicSponsors = await listPublicSponsorsForEventSlug(event.slug);
+  const [publicSponsors, archiveDetails] = await Promise.all([
+    listPublicSponsorsForEventSlug(event.slug),
+    event.status === 'archived' ? getArchiveDetails(event.slug) : Promise.resolve(null),
+  ]);
+  if (event.status === 'archived' && !archiveDetails) notFound();
   return (
     <>
-      <EventExperience event={event} publicSponsors={publicSponsors} />
+      <EventExperience event={event} publicSponsors={publicSponsors} archiveDetails={archiveDetails ?? undefined} />
       <nav className={styles.inlineActionBar} aria-label="Etkinlik bağlantıları">
         <Link className={styles.btnSecondary} href={`/events/${event.slug}/vote`}>
           Halk oylaması

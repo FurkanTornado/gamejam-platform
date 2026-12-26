@@ -2,6 +2,8 @@ import Link from 'next/link';
 import type { PublicSponsorRecord } from '@/lib/budget/budget-types';
 import type { GameJamEvent } from '@/lib/events/event';
 import { EventArtwork } from '@/app/components/event-artwork';
+import type { getArchiveDetails } from '@/lib/archive/archive-service';
+import { formatScoreTr } from '@/lib/jury/jury-types';
 import { EventCountdown } from '@/app/components/event-countdown';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { RevealOnScroll } from '@/app/components/reveal-on-scroll';
@@ -13,7 +15,10 @@ type Props = {
   event: GameJamEvent;
   preview?: boolean;
   publicSponsors?: PublicSponsorRecord[];
+  archiveDetails?: NonNullable<Awaited<ReturnType<typeof getArchiveDetails>>>;
 };
+
+type ArchiveDetails = NonNullable<Awaited<ReturnType<typeof getArchiveDetails>>>;
 
 function formatMaybeDate(value: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -22,7 +27,7 @@ function formatMaybeDate(value: string): string {
   return value;
 }
 
-export function EventExperience({ event, preview = false, publicSponsors = [] }: Props) {
+export function EventExperience({ event, preview = false, publicSponsors = [], archiveDetails }: Props) {
   const archived = event.status === 'archived';
   const themeVars = buildEventThemeVars(event.theme);
   const dateLabel = formatEventDateTr(event.eventDate);
@@ -39,7 +44,7 @@ export function EventExperience({ event, preview = false, publicSponsors = [] }:
   const hasRegistrationWindow = Boolean(
     event.registrationOpenDate || event.registrationCloseDate,
   );
-  const hasSideInfo = hasCountdown || hasRegistrationWindow || Boolean(event.contactEmail);
+  const hasSideInfo = !archived && (hasCountdown || hasRegistrationWindow || Boolean(event.contactEmail));
 
   const hasStages = event.settings.stages.length > 0;
   const hasCategories = event.settings.categories.length > 0;
@@ -173,7 +178,9 @@ export function EventExperience({ event, preview = false, publicSponsors = [] }:
             </div>
           </article>
 
-          {hasSections && (
+          {archived && archiveDetails && <ArchiveSections event={event} details={archiveDetails} publicSponsors={publicSponsors} />}
+
+          {!archived && hasSections && (
             <div className={styles.sections}>
               {event.rules && (
                 <RevealOnScroll className={styles.section}>
@@ -326,6 +333,153 @@ export function EventExperience({ event, preview = false, publicSponsors = [] }:
       <SiteFooter />
     </>
   );
+}
+
+function ArchiveSections({
+  event,
+  details,
+  publicSponsors,
+}: {
+  event: GameJamEvent;
+  details: ArchiveDetails;
+  publicSponsors: PublicSponsorRecord[];
+}) {
+  const organizers = event.settings.visibility.showOrganizers ? event.settings.organizers : [];
+  const instructors = event.settings.visibility.showInstructors ? event.settings.instructors : [];
+  const sponsors = event.settings.visibility.showSponsors ? event.settings.sponsors : [];
+  const hasSponsors = publicSponsors.length > 0 || sponsors.length > 0;
+  return (
+    <div className={styles.sections}>
+      <RevealOnScroll className={styles.section}>
+        <section aria-labelledby="archive-counts">
+          <h2 id="archive-counts" className={styles.sectionTitle}>Etkinlik özeti</h2>
+          <dl className={styles.archiveStats}>
+            <div><dt>Katılımcı</dt><dd>{details.stats.participantCount}</dd></div>
+            <div><dt>Takım</dt><dd>{details.stats.teamCount}</dd></div>
+            <div><dt>Yayımlanan oyun</dt><dd>{details.stats.gameCount}</dd></div>
+          </dl>
+        </section>
+      </RevealOnScroll>
+
+      {details.teams.length > 0 && (
+        <RevealOnScroll className={styles.section}>
+          <section aria-labelledby="archive-teams">
+            <h2 id="archive-teams" className={styles.sectionTitle}>Takımlar</h2>
+            <ul className={styles.archiveList}>{details.teams.map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}</ul>
+          </section>
+        </RevealOnScroll>
+      )}
+
+      {details.games.length > 0 && (
+        <RevealOnScroll className={styles.section}>
+          <section aria-labelledby="archive-games">
+            <h2 id="archive-games" className={styles.sectionTitle}>Yayımlanan oyunlar</h2>
+            <ul className={styles.archiveList}>
+              {details.games.map((game) => (
+                <li key={game.slug}>
+                  <Link href={`/games/${encodeURIComponent(game.slug)}`}>{game.title}</Link>
+                  {game.shortDescription && <p>{game.shortDescription}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        </RevealOnScroll>
+      )}
+
+      <RevealOnScroll className={styles.section}>
+        <section aria-labelledby="archive-results">
+          <h2 id="archive-results" className={styles.sectionTitle}>Jüri ve sonuçlar</h2>
+          {!details.results ? <p className={styles.prose}>Sonuçlar henüz yayımlanmadı.</p> : (
+            <>
+              {details.results.awards.length > 0 && <ul className={styles.archiveList}>
+                {details.results.awards.map((award, index) => (
+                  <li key={`${award.categoryLabel}-${index}`}>
+                    <strong>{award.categoryLabel}</strong> · {award.gameTitle} — {award.teamName}
+                  </li>
+                ))}
+              </ul>}
+              {details.results.rows.length > 0 && (
+                <div className={styles.archiveTableWrap}>
+                  <table>
+                    <thead><tr><th scope="col">Sıra</th><th scope="col">Oyun</th><th scope="col">Takım</th><th scope="col">Toplam puan</th></tr></thead>
+                    <tbody>{details.results.rows.map((row, index) => (
+                      <tr key={`${row.title}-${index}`}>
+                        <td>{row.rank === null ? '—' : row.rank}{row.tied ? ' (eşit)' : ''}</td>
+                        <th scope="row">{row.title}</th><td>{row.teamName}</td><td>{formatScoreTr(row.score)}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </RevealOnScroll>
+
+      {organizers.length > 0 && <PeopleSection id="archive-organizers" title="Organizatörler" people={organizers} />}
+      {instructors.length > 0 && <PeopleSection id="archive-instructors" title="Eğitmenler" people={instructors} />}
+      {details.jury.length > 0 && <PeopleSection
+        id="archive-jury"
+        title="Jüri üyeleri"
+        people={details.jury.map((name) => ({ name, role: '', bio: '' }))}
+      />}
+
+      {hasSponsors && (
+        <RevealOnScroll className={styles.section}>
+          <section aria-labelledby="archive-sponsors">
+            <h2 id="archive-sponsors" className={styles.sectionTitle}>Destekçiler</h2>
+            <div className={styles.sponsorGrid}>
+              {publicSponsors.map((sponsor, index) => (
+                <article className={styles.sponsorItem} key={`archive-managed-${sponsor.name}-${index}`}>
+                  {sponsor.logoUrl && <img className={styles.sponsorLogo} src={sponsor.logoUrl} alt="" loading="lazy" />}
+                  <h3 className={styles.sponsorName}>{sponsor.name}</h3>
+                  {sponsor.category && <p className={styles.personRole}>{sponsor.category}</p>}
+                  {sponsor.websiteUrl && /^https:\/\//i.test(sponsor.websiteUrl) && <a className={styles.sponsorLink} href={sponsor.websiteUrl} target="_blank" rel="noopener noreferrer">Web sitesi <span aria-hidden="true">↗</span></a>}
+                </article>
+              ))}
+              {sponsors.map((sponsor, index) => (
+                <article className={styles.sponsorItem} key={`archive-settings-${sponsor.name}-${index}`}>
+                  {sponsor.logoPath && <img className={styles.sponsorLogo} src={sponsor.logoPath} alt="" loading="lazy" />}
+                  <h3 className={styles.sponsorName}>{sponsor.name}</h3>
+                  {sponsor.website && /^https:\/\//i.test(sponsor.website) && <a className={styles.sponsorLink} href={sponsor.website} target="_blank" rel="noopener noreferrer">Web sitesi <span aria-hidden="true">↗</span></a>}
+                </article>
+              ))}
+            </div>
+          </section>
+        </RevealOnScroll>
+      )}
+
+      {details.training.length > 0 && (
+        <RevealOnScroll className={styles.section}>
+          <section aria-labelledby="archive-training">
+            <h2 id="archive-training" className={styles.sectionTitle}>Eğitim programı</h2>
+            <ul className={styles.archiveList}>{details.training.map((session, index) => (
+              <li key={`${session.title}-${index}`}>{session.title} <span>· {formatEventDateTime(session.startsAt)}</span></li>
+            ))}</ul>
+          </section>
+        </RevealOnScroll>
+      )}
+
+      {details.photos.length > 0 && (
+        <RevealOnScroll className={styles.section}>
+          <section aria-labelledby="archive-photos">
+            <h2 id="archive-photos" className={styles.sectionTitle}>Etkinlik fotoğrafları</h2>
+            <div className={styles.archivePhotos}>
+              {details.photos.slice(0, 12).map((url) => <img key={url} src={url} alt="Etkinlikten görünür fotoğraf" loading="lazy" />)}
+            </div>
+          </section>
+        </RevealOnScroll>
+      )}
+    </div>
+  );
+}
+
+function formatEventDateTime(value: string): string {
+  return new Intl.DateTimeFormat('tr-TR', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Europe/Istanbul',
+  }).format(new Date(value));
 }
 
 function PeopleSection({

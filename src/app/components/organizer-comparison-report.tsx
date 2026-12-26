@@ -46,7 +46,7 @@ export function OrganizerComparisonReport({ report }: { report: ComparisonReport
       {report.rows.length === 0 ? null : (
         <div className="reportTableWrap">
           <table>
-            <thead><tr><th scope="col">Etkinlik</th><th scope="col">Yıl</th><th scope="col">Başvuru</th><th scope="col">Kabul oranı</th><th scope="col">Devam oranı</th><th scope="col">Eğitim saati</th><th scope="col">Takım</th><th scope="col">Teslim</th><th scope="col">Gelir</th><th scope="col">Gider</th></tr></thead>
+            <thead><tr><th scope="col">Etkinlik</th><th scope="col">Yıl</th><th scope="col">Başvuru</th><th scope="col">Kabul oranı</th><th scope="col">Devam oranı</th><th scope="col">Eğitim saati</th><th scope="col">Takım</th><th scope="col">Teslim</th><th scope="col">Oy</th><th scope="col">Gelir</th><th scope="col">Gider</th></tr></thead>
             <tbody>{report.rows.map((row) => (
               <tr key={row.slug}>
                 <th scope="row">{row.name}</th>
@@ -57,6 +57,7 @@ export function OrganizerComparisonReport({ report }: { report: ComparisonReport
                 <td>{(row.training_minutes / 60).toFixed(2).replace('.', ',')}</td>
                 <td>{row.team_count}</td>
                 <td>{row.submitted_team_count}</td>
+                <td>{row.valid_vote_count}</td>
                 <td>{formatKurusTr(Number(row.income_cents))}</td>
                 <td>{formatKurusTr(Number(row.expense_cents))}</td>
               </tr>

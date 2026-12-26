@@ -35,6 +35,7 @@ function loadServices() {
     };
     return {
       reports: require(join(root, 'src/lib/reports/reports-service.ts')),
+      jury: require(join(root, 'src/lib/jury/jury-service.ts')),
       toJsonErrorResponse: require(join(root, 'src/lib/errors/http-error.ts')).toJsonErrorResponse,
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
     };
@@ -138,6 +139,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
 
   const org = await addUser('organizer');
   const outsideOrg = await addUser('other-organizer');
+  const jury = await addUser('jury-member');
   const applicants = [];
   for (let index = 1; index <= 7; index += 1) applicants.push(await addUser('applicant-' + index));
   const instructors = [await addUser('instructor-pending'), await addUser('instructor-approved'), await addUser('instructor-paid')];
@@ -145,6 +147,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   const otherEventId = await addEvent(otherSlug, 2025, 'Sentetik Diğer Etkinliği ' + run);
   const emptyEventId = await addEvent(emptySlug, 2024, 'Sentetik Boş Etkinliği ' + run);
   await addRole(org, eventId, slug, 'organizer');
+  await addRole(jury, eventId, slug, 'jury');
   await addRole(outsideOrg, otherEventId, otherSlug, 'organizer');
   await addRole(org, emptyEventId, emptySlug, 'organizer');
   const membershipIds = [];
@@ -262,6 +265,42 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
     'UPDATE event_games SET pinned_version_id = $2::bigint, published_version_id = $2::bigint, published_at = \u00272026-10-10 12:30:00+03\u0027 WHERE id = $1::bigint',
     [gameId, versionTwo],
   );
+  await pool.query(
+    'INSERT INTO event_jury_assignments (event_id, jury_user_id, scope, game_id, assigned_by) VALUES ($1::bigint, $2, \u0027selected\u0027, $3::bigint, $4)',
+    [eventId, jury.userId, gameId, org.userId],
+  );
+  await pool.query(
+    'INSERT INTO event_jury_evaluations (event_id, game_id, pinned_version_id, jury_user_id, scores, private_note, status, submitted_at)' +
+    ' VALUES ($1::bigint, $2::bigint, $3::bigint, $4, $5::jsonb, $6, \u0027submitted\u0027, clock_timestamp())',
+    [eventId, gameId, versionTwo, jury.userId, JSON.stringify({ quality: 9 }), 'PRIVATE_JURY_NOTE_' + run],
+  );
+  await pool.query(
+    'INSERT INTO event_public_votes (event_id, voter_user_id, game_id) VALUES ($1::bigint, $2, $3::bigint), ($1::bigint, $4, $3::bigint)',
+    [eventId, applicants[0].userId, gameId, applicants[1].userId],
+  );
+  await pool.query(
+    'INSERT INTO event_public_votes (event_id, voter_user_id, game_id, status, invalidated_reason, invalidated_at, invalidated_by)' +
+    ' VALUES ($1::bigint, $2, $3::bigint, \u0027invalidated\u0027, \u0027Sentetik geçersiz oy\u0027, clock_timestamp(), $4)',
+    [eventId, applicants[2].userId, gameId, org.userId],
+  );
+  const resultPayload = {
+    results: [{
+      gameId, slug: 'sentetik-oyun-' + run, title: 'Sentetik Sıralı Oyun', versionId: versionTwo,
+      versionNumber: 2, teamId: teamOneId, teamName: 'Sentetik takım bir', members: [], score: '91.25',
+      criterionAverages: { quality: '9.00' }, rank: 1, tied: false, evaluationCount: 1,
+    }],
+    awards: [{
+      categoryKey: 'first_place', categoryLabel: 'Birincilik', kind: 'rank', gameId,
+      gameSlug: 'sentetik-oyun-' + run, gameTitle: 'Sentetik Sıralı Oyun',
+      teamName: 'Sentetik takım bir', reason: 'Sentetik sonuç gerekçesi', rank: 1,
+    }],
+  };
+  const snapshot = await pool.query(
+    'INSERT INTO event_result_snapshots (event_id, snapshot_number, status, results, awards, rubric_snapshot, finalized_by)' +
+    ' VALUES ($1::bigint, 1, \u0027finalized\u0027, $2::jsonb, $3::jsonb, \u0027[]\u0027::jsonb, $4) RETURNING id::text AS id',
+    [eventId, JSON.stringify(resultPayload.results), JSON.stringify(resultPayload.awards), org.userId],
+  );
+  await services.jury.publishEventResults(org, slug, snapshot.rows[0].id, {});
   const demoGameId = (await pool.query(
     'INSERT INTO event_games (event_id, slug, is_demo) VALUES ($1::bigint, $2, true) RETURNING id::text AS id',
     [eventId, 'sentetik-demo-' + run],
@@ -304,6 +343,18 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(report.games.unsubmittedTeamCount, 1);
   assert.equal(report.games.versionCount, 2);
   assert.equal(report.games.publishedGameCount, 1);
+  assert.deepEqual(report.jury, {
+    assignedEvaluations: 1,
+    completedEvaluations: 1,
+    evaluatedGames: 1,
+    validVotes: 2,
+    invalidVotes: 1,
+    resultsPublished: true,
+    results: {
+      rows: [{ title: 'Sentetik Sıralı Oyun', teamName: 'Sentetik takım bir', score: '91.25', rank: 1, tied: false }],
+      awards: [{ categoryLabel: 'Birincilik', gameTitle: 'Sentetik Sıralı Oyun', teamName: 'Sentetik takım bir', kind: 'rank' }],
+    },
+  });
 
   const filtered = await services.reports.getEventReport(org, slug, new URLSearchParams('from=2026-10-10&to=2026-10-10&faculty=M%C3%BChendislik%20Fak%C3%BCltesi&category=%3DSUM%281%2B1%29'));
   assert.equal(filtered.applications.total, 1);
@@ -320,7 +371,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(departmentClassFilter.applications.total, 1);
 
   const eventCsvBySection = {};
-  for (const section of ['applications', 'training', 'payouts', 'budget', 'games']) {
+  for (const section of ['applications', 'training', 'payouts', 'budget', 'games', 'jury']) {
     const exported = await services.reports.exportEventReportCsv(org, slug, new URLSearchParams(), section);
     assert.ok(exported.startsWith('\uFEFF'), section + ' CSV has a UTF-8 BOM');
     assert.equal(exported.includes('NaN'), false, section + ' CSV has no NaN cells');
@@ -350,6 +401,9 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.ok(trainingCsv.includes('"66,67"'), 'training rates use a Turkish decimal comma');
   const budgetCsv = eventCsvBySection.budget;
   assert.ok(budgetCsv.includes('"-1199,50"'), 'negative TL amount remains a numeric CSV cell');
+  assert.ok(eventCsvBySection.jury.includes('"91,25"'), 'jury CSV formats aggregate scores with a Turkish decimal comma');
+  assert.ok(eventCsvBySection.jury.includes('"Birincilik"'), 'jury CSV includes an award winner');
+  assert.equal(eventCsvBySection.jury.includes('PRIVATE_JURY_NOTE_' + run), false, 'jury CSV excludes private notes');
 
   const empty = await services.reports.getEventReport(org, emptySlug, new URLSearchParams());
   assert.equal(empty.applications.total, 0);
@@ -357,6 +411,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(empty.payouts.pendingCents, 0);
   assert.equal(empty.budget.totalIncomeActualCents, 0);
   assert.equal(empty.games.teamCount, 0);
+  assert.equal(empty.jury.results, null, 'an unpublished result snapshot is hidden');
 
   const comparison = await services.reports.getOrganizerComparison(org, new URLSearchParams('year=2026'));
   assert.deepEqual(comparison.rows.map((row) => row.slug), [slug]);
@@ -365,6 +420,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(comparison.rows[0].training_minutes, 180);
   assert.equal(comparison.rows[0].team_count, 2);
   assert.equal(comparison.rows[0].submitted_team_count, 1);
+  assert.equal(comparison.rows[0].valid_vote_count, 2);
   assert.equal(Number(comparison.rows[0].income_cents), 190050);
   assert.equal(Number(comparison.rows[0].expense_cents), 310000);
   assert.equal('event_id' in comparison.rows[0], false, 'internal event ID is not returned');
@@ -372,6 +428,7 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(comparisonCsv.includes('NaN'), false, 'comparison CSV headers are not sent through money formatting');
   assert.ok(comparisonCsv.includes('"Gelir (TL)";"Gider (TL)"'), 'comparison CSV keeps its Turkish money headers');
   assert.ok(comparisonCsv.includes('"66,67"'), 'comparison rates use a Turkish decimal comma');
+  assert.ok(comparisonCsv.includes('"Oy"'), 'comparison CSV includes vote totals');
 
   const admin = { ...org, userId: 'synthetic-system-admin-' + run, globalRoles: ['system_admin'], eventMemberships: [] };
   const adminComparison = await services.reports.getOrganizerComparison(admin, new URLSearchParams());

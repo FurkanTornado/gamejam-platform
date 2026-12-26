@@ -244,6 +244,7 @@
   }
   .scope :global(.reportTableWrap) th,
   .scope :global(.reportTableWrap) td {
+    color: #111 !important;
     border-color: #bbb;
   }
 }
