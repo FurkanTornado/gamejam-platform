@@ -10,6 +10,7 @@ import {
   markOutboxDeliveredToSyntheticMailbox,
   markOutboxDeliveryRetryOrFailed,
 } from '@/lib/applications/outbox-repository';
+import { enqueueDueOutboxNotificationsForEvent } from '@/lib/announcements/announcement-repository';
 import type { SyntheticLocalMailboxMessage } from '@/lib/applications/types';
 
 export type OutboxDispatchResult = {
@@ -49,6 +50,10 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
 
   try {
     await client.query('BEGIN');
+    if (options.eventId) {
+      // Lock events row first so concurrent enqueue + outbox dispatch follow one lock order.
+      await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [options.eventId]);
+    }
     const claimed = await claimDueOutboxRowsForProcessing(client, limit, options.eventId);
 
     for (const row of claimed) {
@@ -91,6 +96,20 @@ export async function dispatchEventOutboxAsOrganizer(
   eventSlug: string,
 ): Promise<OutboxDispatchResult> {
   const { event } = await authorizeEventAction(principal, eventSlug, 'event:manage_settings');
+  const pool = getDatabasePool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [event.id]);
+    await enqueueDueOutboxNotificationsForEvent(client, event.id);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error instanceof AppError) throw error;
+    throw toAppError(error, 'INTERNAL', 'Duyuru ve hatırlatma iletileri sıraya alınamadı.');
+  } finally {
+    client.release();
+  }
   const result = await dispatchLocalSyntheticOutboxBatch({ eventId: event.id });
   await insertAuditLog({
     actorUserId: principal.userId,
