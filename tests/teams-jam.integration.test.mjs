@@ -587,6 +587,24 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
   assert.equal(startedWithoutEnd.settings.endsAt, null);
   await services.jam.updateJamSettings(org, slug, {
     ...jamBase,
+    theme: "Synthetic revised theme",
+    description: "Revised after the jam started",
+    rules: "Revised synthetic rules",
+    opensAt: "2000-01-01T10:00",
+    startsAt: "2000-01-01T10:00",
+  });
+  await statusOf(() => services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
+    opensAt: "2000-01-01T10:00",
+    startsAt: "2000-01-01T10:01",
+  }), 409, "a started jam cannot move its start time");
+  await statusOf(() => services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
+    opensAt: "2000-01-01T10:00",
+    startsAt: null,
+  }), 409, "a started jam cannot clear its start time");
+  await services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
     opensAt: "2000-01-01T10:00",
     startsAt: "2000-01-01T10:00",
     endsAt: "2999-01-02T10:00",
@@ -597,6 +615,12 @@ test("W04 teams and jam: balanced preview, safe access, inputs, support and hist
     startsAt: "2000-01-01T10:00",
     endsAt: "2999-01-03T10:00",
   }), 409, "a started jam with an end time requires a reasoned extension");
+  await statusOf(() => services.jam.updateJamSettings(org, slug, {
+    ...jamBase,
+    opensAt: "2000-01-01T10:00",
+    startsAt: "2000-01-01T10:00",
+    endsAt: "2999-01-01T10:00",
+  }), 409, "a started jam cannot shorten its end time");
   const visible = await services.jam.getJamDashboard(p1, slug);
   assert.equal(visible.settings.themeVisible, true);
   assert.equal(visible.settings.theme, hiddenTheme);

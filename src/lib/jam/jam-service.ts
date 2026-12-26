@@ -205,6 +205,10 @@ export async function updateJamSettings(
     );
   return tx(context.event.id, principal.userId, async (client) => {
     const current = await getJamSettings(client, context.event.id);
+    const sameInstant = (left: unknown, right: string | null) =>
+      left == null || right == null
+        ? left == null && right == null
+        : Date.parse(String(left)) === Date.parse(right);
     const currentEnd = current?.endsAt
         ? Date.parse(String(current.endsAt))
         : null,
@@ -218,13 +222,15 @@ export async function updateJamSettings(
       );
     if (
       started &&
-      (current?.startsAt !== input.startsAt ||
+      (!sameInstant(current?.startsAt, input.startsAt) ||
         (currentEnd !== null && newEnd !== currentEnd) ||
         (currentEnd === null && newEnd !== null && newEnd <= Date.parse(String(current?.serverNow ?? ""))))
     )
       throw new AppError(
         "CONFLICT",
-        "Yarışma başladıktan sonra bitiş yalnız bir kez girilebilir; sonraki değişiklikler gerekçeli süre uzatmayla yapılır.",
+        !sameInstant(current?.startsAt, input.startsAt)
+          ? "Yarışma başladıktan sonra başlangıç zamanı değiştirilemez."
+          : "Yarışma başladıktan sonra bitiş yalnız bir kez girilebilir; sonraki değişiklikler gerekçeli süre uzatmayla yapılır.",
       );
     if (
       current?.revealed &&
