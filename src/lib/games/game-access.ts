@@ -18,6 +18,17 @@ function sign(payload: string) {
   return createHmac("sha256", previewKey()).update(payload).digest("base64url");
 }
 
+async function isAccountActive(
+  client: { query: <T extends Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+  userId: string,
+): Promise<boolean> {
+  const result = await client.query<{ active: boolean }>(
+    "SELECT EXISTS(SELECT 1 FROM user_profiles WHERE user_id = $1 AND account_status = 'active') AS active",
+    [userId],
+  );
+  return result.rows[0]?.active ?? false;
+}
+
 export async function createGamePreviewToken(
   principal: AuthenticatedPrincipal,
   versionId: string,
@@ -36,6 +47,9 @@ export async function createGamePreviewToken(
   if (!row.rows[0]) throw new AppError("NOT_FOUND", "Oyun sürümü bulunamadı.");
   const client = await db.connect();
   try {
+    if (!(await isAccountActive(client, principal.userId))) {
+      throw new AppError("FORBIDDEN", "Etkin kullanıcı hesabı gerekir.");
+    }
     const organizer = await hasActiveRole(client, row.rows[0].eventId, principal.userId, ["organizer"]);
     const team = await findActiveTeamForUser(client, row.rows[0].eventId, principal.userId);
     if (!organizer && (!team || team.teamId !== row.rows[0].teamId)) {
@@ -94,6 +108,9 @@ export async function authorizeGameVersionPath(
       claims.expiresAt <= Date.now() ||
       claims.expiresAt > Date.now() + 60 * 60 * 1000 + 5000
     ) {
+      throw new AppError("NOT_FOUND", "Oyun sürümü bulunamadı.");
+    }
+    if (!(await isAccountActive(client, claims.userId))) {
       throw new AppError("NOT_FOUND", "Oyun sürümü bulunamadı.");
     }
     const organizer = await hasActiveRole(client, game.eventId, claims.userId, ["organizer"]);

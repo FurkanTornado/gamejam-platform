@@ -3,6 +3,7 @@ import { AppError } from "@/lib/errors/app-error";
 import { toJsonErrorResponse } from "@/lib/errors/http-error";
 import { authorizeGameVersionPath } from "@/lib/games/game-access";
 import {
+  contentDispositionAttachment,
   findGameFileForPlay,
   findPublishedGameFile,
   getGameIndexPath,
@@ -13,9 +14,8 @@ import {
   getVersionMediaByRole,
   getVersionMediaFile,
   openStoredGameFile,
-  safeDownloadName,
 } from "@/lib/games/game-service";
-import { gameContentType, nodeReadableToWeb, streamZipEntry } from "@/lib/games/game-zip";
+import { gameContentType, getZipEntryMeta, nodeReadableToWeb, streamZipEntry } from "@/lib/games/game-zip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -104,10 +104,7 @@ async function handle(request: Request, context: Context, head = false) {
       const diskPath = await openStoredGameFile(file.storagePath);
       headers.set("Content-Type", "application/zip");
       headers.set("Content-Length", file.size);
-      headers.set(
-        "Content-Disposition",
-        `attachment; filename="${safeDownloadName(file.name)}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName(file.name))}`,
-      );
+      headers.set("Content-Disposition", contentDispositionAttachment(file.name));
       return new Response(head ? null : nodeReadableToWeb(createReadStream(diskPath)), { status: 200, headers });
     }
 
@@ -142,11 +139,8 @@ async function handle(request: Request, context: Context, head = false) {
     if (!file && assetPath.toLowerCase() === "index.html") {
       const indexPath = await getGameIndexPath(resolvedVersionId);
       if (indexPath) {
-        const location = new URL(
-          `/api/game-content/${encodeURIComponent(versionId)}/${mode}/${indexPath.split("/").map(encodeURIComponent).join("/")}`,
-          request.url,
-        );
-        headers.set("Location", location.toString());
+        const location = `/api/game-content/${encodeURIComponent(versionId)}/${mode}/${indexPath.split("/").map(encodeURIComponent).join("/")}`;
+        headers.set("Location", location);
         return new Response(null, { status: 307, headers });
       }
     }
@@ -155,10 +149,20 @@ async function handle(request: Request, context: Context, head = false) {
       return standaloneGameShell(request, versionId);
     }
     const diskPath = await openStoredGameFile(file.storagePath);
-    const entry = await streamZipEntry(diskPath, assetPath);
     headers.set("Content-Type", gameContentType(assetPath));
+    if (head) {
+      const meta = await getZipEntryMeta(diskPath, assetPath);
+      headers.set("Content-Length", meta.size.toString());
+      return new Response(null, { status: 200, headers });
+    }
+    const entry = await streamZipEntry(diskPath, assetPath);
+    const onAbort = () => {
+      if (!entry.stream.destroyed) entry.stream.destroy();
+    };
+    request.signal.addEventListener("abort", onAbort, { once: true });
+    entry.stream.once("close", () => request.signal.removeEventListener("abort", onAbort));
     headers.set("Content-Length", entry.size.toString());
-    return new Response(head ? null : nodeReadableToWeb(entry.stream), { status: 200, headers });
+    return new Response(nodeReadableToWeb(entry.stream), { status: 200, headers });
   } catch (error) {
     return errorResponse(request, versionId, error);
   }

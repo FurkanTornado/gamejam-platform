@@ -73,6 +73,18 @@ export function parseUuid(value: unknown, label: string): string {
   return value.toLowerCase();
 }
 
+function parseDraftRevision(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 2147483647
+  ) {
+    throw new AppError("VALIDATION_ERROR", "Taslak değişiklik numarası geçersiz.");
+  }
+  return value;
+}
+
 function slugifyGameTitle(value: string): string {
   const transliterated = value
     .replace(/[ıİ]/g, "i")
@@ -232,25 +244,25 @@ async function allocateUniqueSlug(client: PoolClient, title: string): Promise<st
 }
 
 async function ensureGame(client: PoolClient, eventId: string, teamId: string, titleHint = "") {
-  const existing = await client.query<{ id: string; slug: string; draft: GameDraft }>(
-    "SELECT id::text, slug, draft FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo FOR UPDATE",
+  const existing = await client.query<{ id: string; slug: string; draft: GameDraft; draftRevision: number }>(
+    'SELECT id::text, slug, draft, draft_revision AS "draftRevision" FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo FOR UPDATE',
     [eventId, teamId],
   );
   if (existing.rows[0]) return existing.rows[0];
   const initialSlug = await allocateUniqueSlug(client, titleHint);
-  const result = await client.query<{ id: string; slug: string; draft: GameDraft }>(
+  const result = await client.query<{ id: string; slug: string; draft: GameDraft; draftRevision: number }>(
     `INSERT INTO event_games(event_id, team_id, slug)
      VALUES($1::bigint, $2::bigint, $3)
      ON CONFLICT(event_id, team_id) DO UPDATE SET updated_at = event_games.updated_at
-     RETURNING id::text, slug, draft`,
+     RETURNING id::text, slug, draft, draft_revision AS "draftRevision"`,
     [eventId, teamId, initialSlug],
   );
   return result.rows[0];
 }
 
 async function gameForTeam(client: PoolClient, eventId: string, teamId: string) {
-  const result = await client.query<{ id: string; slug: string; draft: GameDraft }>(
-    "SELECT id::text, slug, draft FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo FOR UPDATE",
+  const result = await client.query<{ id: string; slug: string; draft: GameDraft; draftRevision: number }>(
+    'SELECT id::text, slug, draft, draft_revision AS "draftRevision" FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo FOR UPDATE',
     [eventId, teamId],
   );
   return result.rows[0] ?? null;
@@ -297,8 +309,8 @@ export async function getTeamGame(principal: AuthenticatedPrincipal, slug: strin
   const client = await getDatabasePool().connect();
   try {
     const team = await requireTeam(client, context.id, principal.userId);
-    const game = await client.query<{ id: string; slug: string; draft: GameDraft }>(
-      "SELECT id::text, slug, draft FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo",
+    const game = await client.query<{ id: string; slug: string; draft: GameDraft; draftRevision: number }>(
+      'SELECT id::text, slug, draft, draft_revision AS "draftRevision" FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint AND NOT is_demo',
       [context.id, team.teamId],
     );
     const row = game.rows[0];
@@ -360,6 +372,7 @@ export async function getTeamGame(principal: AuthenticatedPrincipal, slug: strin
       teamId: team.teamId,
       game: row ? { id: row.id, slug: row.slug } : null,
       draft: cleanDraft(row?.draft),
+      draftRevision: Number(row?.draftRevision ?? 0),
       files: files.rows,
       versions: versions.rows,
       members: members.rows,
@@ -408,13 +421,23 @@ export async function createTeamGamePreview(principal: AuthenticatedPrincipal, s
 
 export async function saveTeamGameDraft(principal: AuthenticatedPrincipal, slug: string, raw: unknown) {
   const context = await eventFor(principal, slug);
+  const bodyObj = object(raw);
+  const expectedRevision = parseDraftRevision(bodyObj.draftRevision);
   const draft = parseDraft(raw);
   return tx(context.id, async (client) => {
     const team = await requireTeam(client, context.id, principal.userId);
     if (!(await deadlineOpen(client, context.id, false))) {
       throw new AppError("CONFLICT", "Yarışma bitti; oyun bilgileri değiştirilemez.");
     }
-    const game = await ensureGame(client, context.id, team.teamId, draft.title);
+    const existing = await gameForTeam(client, context.id, team.teamId);
+    const currentRevision = Number(existing?.draftRevision ?? 0);
+    if (currentRevision !== expectedRevision) {
+      throw new AppError("CONFLICT", "Takım arkadaşın taslağı değiştirdi.");
+    }
+    const game = existing ?? (await ensureGame(client, context.id, team.teamId, draft.title));
+    if (Number(game.draftRevision) !== expectedRevision) {
+      throw new AppError("CONFLICT", "Takım arkadaşın taslağı değiştirdi.");
+    }
     const memberIds = await client.query<{ userId: string }>(
       "SELECT user_id AS \"userId\" FROM event_team_memberships WHERE event_id = $1::bigint AND team_id = $2::bigint AND active",
       [context.id, team.teamId],
@@ -463,11 +486,11 @@ export async function saveTeamGameDraft(principal: AuthenticatedPrincipal, slug:
       }
     }
 
-    await client.query(
-      "UPDATE event_games SET slug = $3, draft = $4::jsonb, updated_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint",
+    const updated = await client.query<{ draftRevision: number }>(
+      'UPDATE event_games SET slug = $3, draft = $4::jsonb, draft_revision = draft_revision + 1, updated_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint RETURNING draft_revision AS "draftRevision"',
       [context.id, game.id, nextSlug, JSON.stringify(draft)],
     );
-    return { saved: true, slug: nextSlug };
+    return { saved: true, slug: nextSlug, draftRevision: Number(updated.rows[0].draftRevision) };
   });
 }
 
@@ -577,22 +600,39 @@ export async function removeDraftFile(principal: AuthenticatedPrincipal, slug: s
       [context.id, safeFileId, team.teamId, game.id],
     );
     if (!result.rows[0]) throw new AppError("NOT_FOUND", "Taslak dosyası bulunamadı.");
-    const draft = cleanDraft(game.draft);
-    draft.coverFileId = draft.coverFileId === safeFileId ? null : draft.coverFileId;
-    draft.screenshotFileIds = draft.screenshotFileIds.filter((id) => id !== safeFileId);
-    if (draft.html5FileId === safeFileId) draft.html5FileId = null;
-    if (draft.downloadFileId === safeFileId) draft.downloadFileId = null;
-    await client.query(
-      "UPDATE event_games SET draft = $3::jsonb, updated_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint",
-      [context.id, game.id, JSON.stringify(draft)],
-    );
-    return { path: result.rows[0].path };
+    const prevDraft = cleanDraft(game.draft);
+    const draft = {
+      ...prevDraft,
+      coverFileId: prevDraft.coverFileId === safeFileId ? null : prevDraft.coverFileId,
+      screenshotFileIds: prevDraft.screenshotFileIds.filter((id) => id !== safeFileId),
+      html5FileId: prevDraft.html5FileId === safeFileId ? null : prevDraft.html5FileId,
+      downloadFileId: prevDraft.downloadFileId === safeFileId ? null : prevDraft.downloadFileId,
+    };
+    const draftChanged =
+      draft.coverFileId !== prevDraft.coverFileId ||
+      draft.html5FileId !== prevDraft.html5FileId ||
+      draft.downloadFileId !== prevDraft.downloadFileId ||
+      draft.screenshotFileIds.length !== prevDraft.screenshotFileIds.length;
+    let draftRevision = Number(game.draftRevision);
+    if (draftChanged) {
+      const updated = await client.query<{ draftRevision: number }>(
+        'UPDATE event_games SET draft = $3::jsonb, draft_revision = draft_revision + 1, updated_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint RETURNING draft_revision AS "draftRevision"',
+        [context.id, game.id, JSON.stringify(draft)],
+      );
+      draftRevision = Number(updated.rows[0].draftRevision);
+    }
+    return { path: result.rows[0].path, draftChanged, draftRevision };
   });
   await removeStoredGameFile(deleted.path);
-  return { removed: true };
+  return { removed: true, draftChanged: deleted.draftChanged, draftRevision: deleted.draftRevision };
 }
 
-export async function submitTeamGame(principal: AuthenticatedPrincipal, slug: string, submissionKey: string) {
+export async function submitTeamGame(
+  principal: AuthenticatedPrincipal,
+  slug: string,
+  submissionKey: string,
+  expectedDraftRevision: unknown,
+) {
   const context = await eventFor(principal, slug);
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(submissionKey)) {
     throw new AppError("VALIDATION_ERROR", "Teslim anahtarı geçersiz.");
@@ -608,6 +648,10 @@ export async function submitTeamGame(principal: AuthenticatedPrincipal, slug: st
     if (old.rows[0]) return { ...old.rows[0], repeated: true };
     if (!(await deadlineOpen(client, context.id, true))) {
       throw new AppError("CONFLICT", "Teslim yalnız yarışma başladıktan ve bitiş zamanından önce yapılabilir.");
+    }
+    const expectedRevision = parseDraftRevision(expectedDraftRevision);
+    if (Number(game.draftRevision) !== expectedRevision) {
+      throw new AppError("CONFLICT", "Takım arkadaşın taslağı değiştirdi.");
     }
     const draft = cleanDraft(game.draft);
     if (!draft.title) throw new AppError("VALIDATION_ERROR", "Oyun adı gereklidir.");
@@ -937,12 +981,14 @@ export async function publishGameVersion(
   const safeVersionId = parseBigintId(versionId, "Oyun sürüm kimliği");
 
   return organizerTx(principal, slug, async (client, eventId) => {
-    const ended = await client.query<{ ended: boolean }>(
-      "SELECT ends_at IS NOT NULL AND ends_at <= clock_timestamp() AS ended FROM event_jam_settings WHERE event_id = $1::bigint",
-      [eventId],
-    );
-    if (!ended.rows[0]?.ended) {
-      throw new AppError("CONFLICT", "Yayın yalnız yarışma bittikten sonra yapılabilir.");
+    if (!unpublish) {
+      const ended = await client.query<{ ended: boolean }>(
+        "SELECT ends_at IS NOT NULL AND ends_at <= clock_timestamp() AS ended FROM event_jam_settings WHERE event_id = $1::bigint",
+        [eventId],
+      );
+      if (!ended.rows[0]?.ended) {
+        throw new AppError("CONFLICT", "Yayın yalnız yarışma bittikten sonra yapılabilir.");
+      }
     }
     const why = text(reason, 1000, "Gerekçe", true);
     if (unpublish && !why) {
@@ -1212,7 +1258,36 @@ export async function removeStoredGame(storagePath: string) {
 }
 
 export function safeDownloadName(value: string) {
-  return value.replace(/[\r\n"\\]/g, "_").replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(0, 180) || "oyun.zip";
+  return (
+    Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f"\\/;]/g, "_").trim())
+      .slice(0, 180)
+      .join("") || "oyun.zip"
+  );
+}
+
+export function contentDispositionAttachment(value: string) {
+  const displayName = safeDownloadName(value);
+  const asciiName =
+    Array.from(
+      displayName
+        .replace(/[ıİ]/g, (ch) => (ch === "ı" ? "i" : "I"))
+        .replace(/[ğĞ]/g, (ch) => (ch === "ğ" ? "g" : "G"))
+        .replace(/[üÜ]/g, (ch) => (ch === "ü" ? "u" : "U"))
+        .replace(/[şŞ]/g, (ch) => (ch === "ş" ? "s" : "S"))
+        .replace(/[öÖ]/g, (ch) => (ch === "ö" ? "o" : "O"))
+        .replace(/[çÇ]/g, (ch) => (ch === "ç" ? "c" : "C"))
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^A-Za-z0-9._ -]/g, "_")
+        .trim(),
+    )
+      .slice(0, 180)
+      .join("") || "oyun.zip";
+  const encoded = encodeURIComponent(displayName).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${asciiName}"; filename*=UTF-8''${encoded}`;
 }
 
 export function gameFileLimits() {

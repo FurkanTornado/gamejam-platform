@@ -6,12 +6,74 @@ import { GamePublicView } from "./game-public-view";
 import { formatGameFileKind, formatGameScanStatus } from "@/lib/games/game-labels";
 
 type Row = Record<string, any>;
-type GameState = { draft: Row; files: Row[]; versions: Row[]; members: Row[]; contest: Row };
+type GameState = { draft: Row; draftRevision?: number; files: Row[]; versions: Row[]; members: Row[]; contest: Row };
+type ConflictState = { serverDraft: Row; serverRevision: number; diffFields: string[] };
+
+class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const DRAFT_FIELD_LABELS: [string, string][] = [
+  ["title", "Oyun adı"],
+  ["shortDescription", "Kısa açıklama"],
+  ["description", "Açıklama"],
+  ["genre", "Tür"],
+  ["engine", "Motor"],
+  ["technologies", "Teknolojiler"],
+  ["instructions", "Oynanış talimatı"],
+  ["memberTasks", "Üye görevleri"],
+  ["videoUrl", "Video bağlantısı"],
+  ["githubUrl", "GitHub deposu"],
+  ["downloadUrl", "Dış indirme bağlantısı"],
+  ["coverFileId", "Kapak görseli"],
+  ["screenshotFileIds", "Ekran görüntüleri"],
+  ["html5FileId", "HTML5 ZIP"],
+  ["downloadFileId", "İndirilecek ZIP"],
+];
+
+function normalizeField(key: string, value: unknown): string {
+  if (key === "technologies" || key === "screenshotFileIds") {
+    return JSON.stringify(Array.isArray(value) ? value.map(String) : []);
+  }
+  if (key === "memberTasks") {
+    const tasks = Array.isArray(value)
+      ? value
+          .map((item) => ({ userId: String(item?.userId ?? ""), task: String(item?.task ?? "").trim() }))
+          .sort((a, b) => a.userId.localeCompare(b.userId))
+      : [];
+    return JSON.stringify(tasks);
+  }
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function diffDraftFields(localDraft: Row, serverDraft: Row): string[] {
+  const diffs: string[] = [];
+  for (const [key, label] of DRAFT_FIELD_LABELS) {
+    if (normalizeField(key, localDraft[key]) !== normalizeField(key, serverDraft[key])) {
+      diffs.push(label);
+    }
+  }
+  return diffs;
+}
+
+function isDraftConflictError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 409 && error.message.includes("Takım arkadaşın taslağı değiştirdi");
+}
 
 async function api(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body?.error?.message ?? "İstek tamamlanamadı.");
+  if (!response.ok) {
+    throw new ApiError(body?.error?.message ?? "İstek tamamlanamadı.", response.status, body?.error?.code);
+  }
   return body;
 }
 
@@ -56,23 +118,52 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
   const [taskUser, setTaskUser] = useState("");
   const [taskText, setTaskText] = useState("");
   const [preview, setPreview] = useState("");
+  const [conflict, setConflict] = useState<ConflictState | null>(null);
 
   const initializedRef = useRef(false);
+  const draftRevisionRef = useRef(0);
   const uploadRef = useRef<XMLHttpRequest | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const submittedKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const url = `/api/events/${encodeURIComponent(slug)}/game`;
 
+  function applyServerDraft(serverDraft: Row, nextRevision: number) {
+    setDraft(serverDraft);
+    setTechInput(Array.isArray(serverDraft.technologies) ? serverDraft.technologies.join(", ") : "");
+    draftRevisionRef.current = nextRevision;
+  }
+
   async function refresh(options?: { initializeDraft?: boolean }) {
     const value = await api(url);
     setState(value);
     if (options?.initializeDraft || !initializedRef.current) {
-      const serverDraft = value.draft ?? draftDefaults();
-      setDraft(serverDraft);
-      setTechInput(Array.isArray(serverDraft.technologies) ? serverDraft.technologies.join(", ") : "");
+      applyServerDraft(value.draft ?? draftDefaults(), Number(value.draftRevision ?? 0));
+      setConflict(null);
       initializedRef.current = true;
     }
+    return value;
+  }
+
+  async function handleDraftConflict(localPayload: Row) {
+    try {
+      const latest = await api(url);
+      setState(latest);
+      const serverDraft = latest.draft ?? draftDefaults();
+      const serverRevision = Number(latest.draftRevision ?? 0);
+      setConflict({
+        serverDraft,
+        serverRevision,
+        diffFields: diffDraftFields(localPayload, serverDraft),
+      });
+    } catch {
+      setConflict({
+        serverDraft: state?.draft ?? draftDefaults(),
+        serverRevision: draftRevisionRef.current,
+        diffFields: [],
+      });
+    }
+    setError("Takım arkadaşın taslağı değiştirdi. Yazdığın bilgiler silinmedi.");
   }
 
   useEffect(() => {
@@ -192,26 +283,51 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
     xhr.send(file);
   }
 
-  async function saveDraft() {
-    await run(async () => {
-      const payload = buildPayload();
-      await api(url, {
+  async function saveDraft(overrideRevision?: number) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    const payload = buildPayload();
+    const expectedRevision = overrideRevision ?? draftRevisionRef.current;
+    try {
+      const saved = await api(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, draftRevision: expectedRevision }),
       });
-      return "Oyun taslağı kaydedildi.";
-    });
+      if (typeof saved.draftRevision === "number") {
+        draftRevisionRef.current = saved.draftRevision;
+      }
+      setConflict(null);
+      setMessage("Oyun taslağı kaydedildi.");
+      await refresh();
+    } catch (e) {
+      if (isDraftConflictError(e)) {
+        await handleDraftConflict(payload);
+      } else {
+        setError(e instanceof Error ? e.message : "İstek tamamlanamadı.");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submitGame() {
-    await run(async () => {
-      const payload = buildPayload();
-      await api(url, {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    const payload = buildPayload();
+    try {
+      const saved = await api(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, draftRevision: draftRevisionRef.current }),
       });
+      const currentRevision =
+        typeof saved.draftRevision === "number" ? saved.draftRevision : draftRevisionRef.current;
+      draftRevisionRef.current = currentRevision;
+      setConflict(null);
+
       const fingerprint = JSON.stringify(payload);
       let key: string;
       if (submittedKeyRef.current?.fingerprint === fingerprint) {
@@ -223,13 +339,23 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
       const result = await api(`/api/events/${encodeURIComponent(slug)}/game/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ submissionKey: key }),
+        body: JSON.stringify({ submissionKey: key, draftRevision: currentRevision }),
       });
-      if (result.repeated) {
-        return `Bu teslim daha önce kaydedildi (v${result.versionNumber}); yeni sürüm oluşturulmadı.`;
+      setMessage(
+        result.repeated
+          ? `Bu teslim daha önce kaydedildi (v${result.versionNumber}); yeni sürüm oluşturulmadı.`
+          : `Yeni oyun sürümü teslim edildi (v${result.versionNumber}).`,
+      );
+      await refresh();
+    } catch (e) {
+      if (isDraftConflictError(e)) {
+        await handleDraftConflict(payload);
+      } else {
+        setError(e instanceof Error ? e.message : "İstek tamamlanamadı.");
       }
-      return `Yeni oyun sürümü teslim edildi (v${result.versionNumber}).`;
-    });
+    } finally {
+      setBusy(false);
+    }
   }
 
   const files = state?.files ?? [];
@@ -267,14 +393,69 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
     downloadUrl: draft.downloadUrl,
   };
 
+  function selectFile(file: Row) {
+    setError("");
+    if (file.kind === "cover") {
+      setDraft((old) => ({ ...old, coverFileId: file.id }));
+    } else if (file.kind === "html5_zip") {
+      setDraft((old) => ({ ...old, html5FileId: file.id }));
+    } else if (file.kind === "download_zip") {
+      setDraft((old) => ({ ...old, downloadFileId: file.id }));
+    } else if (file.kind === "screenshot") {
+      const existing: string[] = Array.isArray(draft.screenshotFileIds) ? draft.screenshotFileIds : [];
+      if (!existing.includes(file.id) && existing.length >= 6) {
+        setError("En çok 6 ekran görüntüsü seçilebilir.");
+        return;
+      }
+      setDraft((old) => ({
+        ...old,
+        screenshotFileIds: [...(old.screenshotFileIds ?? []).filter((item: string) => item !== file.id), file.id].slice(0, 6),
+      }));
+    }
+    setMessage("Dosya taslakta seçildi; kaydetmek için “Taslağı kaydet” düğmesine basın.");
+  }
+
   function fileButton(file: Row) {
     const selected =
       draft.coverFileId === file.id ||
       draft.html5FileId === file.id ||
       draft.downloadFileId === file.id ||
       (draft.screenshotFileIds ?? []).includes(file.id);
+    if (!selected) {
+      return (
+        <span className={styles.actionsInline}>
+          {file.scanStatus === "clean" && (
+            <button type="button" className={styles.secondary} disabled={locked} onClick={() => selectFile(file)}>
+              Taslakta seç
+            </button>
+          )}
+          {file.inVersion ? (
+            <span className={styles.muted}>Sürümde saklı</span>
+          ) : (
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() =>
+                run(async () => {
+                  const result = await api(`${mediaBase}?fileId=${encodeURIComponent(file.id)}`, { method: "DELETE" });
+                  if (
+                    result?.draftChanged &&
+                    typeof result.draftRevision === "number" &&
+                    draftRevisionRef.current === result.draftRevision - 1
+                  ) {
+                    draftRevisionRef.current = result.draftRevision;
+                  }
+                  return "Dosya kaldırıldı.";
+                })
+              }
+            >
+              Kaldır
+            </button>
+          )}
+        </span>
+      );
+    }
     if (file.inVersion) {
-      if (!selected) return "Sürümde saklı";
       return (
         <button
           type="button"
@@ -300,7 +481,14 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
         disabled={locked}
         onClick={() =>
           run(async () => {
-            await api(`${mediaBase}?fileId=${encodeURIComponent(file.id)}`, { method: "DELETE" });
+            const result = await api(`${mediaBase}?fileId=${encodeURIComponent(file.id)}`, { method: "DELETE" });
+            if (
+              result?.draftChanged &&
+              typeof result.draftRevision === "number" &&
+              draftRevisionRef.current === result.draftRevision - 1
+            ) {
+              draftRevisionRef.current = result.draftRevision;
+            }
             setDraft((old) => ({
               ...old,
               coverFileId: old.coverFileId === file.id ? null : old.coverFileId,
@@ -331,6 +519,39 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
       )}
       {message && <p role="status" className={styles.notice}>{message}</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
+      {conflict && (
+        <div role="alert" className={styles.conflictBox}>
+          <p className={styles.conflictTitle}>Takım arkadaşın taslağı değiştirdi.</p>
+          <p className={styles.muted}>
+            {conflict.diffFields.length > 0
+              ? `Farklı alanlar: ${conflict.diffFields.join(", ")}.`
+              : "Taslak sürümü değişti. Yazdıkların korunuyor."}
+          </p>
+          <div className={styles.actionsInline}>
+            <button
+              type="button"
+              className={styles.secondary}
+              disabled={locked}
+              onClick={() => {
+                applyServerDraft(conflict.serverDraft, conflict.serverRevision);
+                setConflict(null);
+                setError("");
+                setMessage("Güncel taslak alındı.");
+              }}
+            >
+              Güncel taslağı al
+            </button>
+            <button
+              type="button"
+              className={styles.button}
+              disabled={locked}
+              onClick={() => saveDraft(conflict.serverRevision)}
+            >
+              Yazdığımı koru ve yeniden kaydet
+            </button>
+          </div>
+        </div>
+      )}
       {!state ? (
         <p aria-live="polite">Oyun taslağı yükleniyor…</p>
       ) : (
@@ -507,7 +728,7 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
             </p>
           ))}
           <div className={styles.actions}>
-            <button type="button" className={styles.secondary} disabled={locked} onClick={saveDraft}>
+            <button type="button" className={styles.secondary} disabled={locked} onClick={() => saveDraft()}>
               Taslağı kaydet
             </button>
             <button type="button" className={styles.button} disabled={locked} onClick={submitGame}>

@@ -5,6 +5,7 @@ CREATE TABLE event_games (
   slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
   is_demo boolean NOT NULL DEFAULT false,
   draft jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(draft) = 'object'),
+  draft_revision integer NOT NULL DEFAULT 0 CHECK (draft_revision >= 0),
   pinned_version_id bigint,
   published_version_id bigint,
   published_at timestamptz,
@@ -143,13 +144,90 @@ $$;
 CREATE TRIGGER event_game_files_immutable_after_delivery
   BEFORE UPDATE OR DELETE ON event_game_files
   FOR EACH ROW EXECUTE FUNCTION guard_event_game_file_mutation();
+CREATE FUNCTION guard_event_games_identity() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.event_id IS DISTINCT FROM OLD.event_id THEN
+    RAISE EXCEPTION 'event_games.event_id is immutable';
+  END IF;
+  IF NEW.is_demo IS DISTINCT FROM OLD.is_demo THEN
+    RAISE EXCEPTION 'event_games.is_demo is immutable';
+  END IF;
+  IF NEW.team_id IS DISTINCT FROM OLD.team_id THEN
+    RAISE EXCEPTION 'event_games.team_id is immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER event_games_identity_immutable
+  BEFORE UPDATE ON event_games
+  FOR EACH ROW EXECUTE FUNCTION guard_event_games_identity();
+
 CREATE FUNCTION prevent_event_game_version_file_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NOT EXISTS (
+      SELECT 1
+      FROM event_game_versions v
+      WHERE v.event_id = NEW.event_id
+        AND v.game_id = NEW.game_id
+        AND v.id = NEW.version_id
+        AND v.xmin = pg_current_xact_id()::xid
+        AND jsonb_typeof(v.snapshot->'files') = 'array'
+        AND (v.snapshot->'files') ? NEW.file_id::text
+    ) THEN
+      RAISE EXCEPTION 'version file sets are immutable';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP = 'DELETE' AND current_setting('gamejam.remove_demo_games',true) = 'on'
      AND EXISTS(SELECT 1 FROM event_games WHERE id=OLD.game_id AND is_demo) THEN RETURN OLD; END IF;
   RAISE EXCEPTION 'version file sets are immutable';
 END;
 $$;
 CREATE TRIGGER event_game_version_files_immutable
-  BEFORE UPDATE OR DELETE ON event_game_version_files
+  BEFORE INSERT OR UPDATE OR DELETE ON event_game_version_files
   FOR EACH ROW EXECUTE FUNCTION prevent_event_game_version_file_mutation();
+
+CREATE FUNCTION guard_event_game_zip_entry_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (SELECT 1 FROM event_game_version_files WHERE file_id = OLD.file_id) THEN
+      RETURN OLD;
+    END IF;
+    IF current_setting('gamejam.remove_demo_games', true) = 'on'
+       AND EXISTS (
+         SELECT 1
+         FROM event_game_files f
+         JOIN event_games g ON g.id = f.game_id AND g.event_id = f.event_id
+         WHERE f.id = OLD.file_id AND g.is_demo
+       ) THEN
+      RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'delivered zip entries are immutable';
+  END IF;
+  IF EXISTS (SELECT 1 FROM event_game_version_files WHERE file_id = NEW.file_id)
+     OR (TG_OP = 'UPDATE' AND EXISTS (SELECT 1 FROM event_game_version_files WHERE file_id = OLD.file_id)) THEN
+    RAISE EXCEPTION 'delivered zip entries are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER event_game_zip_entries_immutable
+  BEFORE INSERT OR UPDATE OR DELETE ON event_game_zip_entries
+  FOR EACH ROW EXECUTE FUNCTION guard_event_game_zip_entry_mutation();
+
+CREATE FUNCTION prevent_event_game_history_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' AND current_setting('gamejam.remove_demo_games', true) = 'on'
+     AND EXISTS (SELECT 1 FROM event_games WHERE id = OLD.game_id AND is_demo) THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'game history is immutable';
+END;
+$$;
+CREATE TRIGGER event_game_pin_history_immutable
+  BEFORE UPDATE OR DELETE ON event_game_pin_history
+  FOR EACH ROW EXECUTE FUNCTION prevent_event_game_history_mutation();
+CREATE TRIGGER event_game_publication_history_immutable
+  BEFORE UPDATE OR DELETE ON event_game_publication_history
+  FOR EACH ROW EXECUTE FUNCTION prevent_event_game_history_mutation();

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readdir, unlink, writeFile } from "node:fs/promises";
@@ -29,7 +30,8 @@ function deflatedZip(files, options = {}) {
     const raw = Buffer.isBuffer(rawValue) ? rawValue : Buffer.from(rawValue, "utf8");
     const method = meta.store ? 0 : 8;
     const payload = meta.store ? raw : deflateRawSync(raw);
-    const flags = meta.encrypted ? 0x0001 : 0;
+    const isNonAscii = /[^\x00-\x7f]/.test(filename);
+    const flags = (meta.encrypted ? 0x0001 : 0) | (isNonAscii ? 0x0800 : 0);
     const checksum = crc32(raw);
     const declaredUncompressed = meta.declaredUncompressed ?? raw.length;
     const externalAttrs = meta.symlink ? ((0o120777 << 16) >>> 0) : 0;
@@ -447,12 +449,13 @@ test("G03 ZIP formats: deflated stream, engine assets, macOS metadata ignore, .b
     assert.equal(services.gameZip.gameContentType("site.webmanifest"), "application/manifest+json");
     assert.equal(services.gameZip.gameContentType("table.csv"), "text/csv; charset=utf-8");
 
-    await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+    const savedZipDraft = await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
       title: "Engine Game",
       html5FileId: upload.id,
       githubUrl: "https://github.com/synthetic/engine-game",
+      draftRevision: 0,
     });
-    const version = await services.games.submitTeamGame(fx.participant, fx.slug, "deflate-test-key-0001");
+    const version = await services.games.submitTeamGame(fx.participant, fx.slug, "deflate-test-key-0001", savedZipDraft.draftRevision);
     const preview = await services.games.createTeamGamePreview(fx.participant, fx.slug, version.id);
     const mode = `p_${preview.token}`;
     const res = await services.contentRoute.GET(
@@ -672,21 +675,24 @@ test("G03 AC-13 deadlines, slug permanence, concurrent submissions, and submit/p
       technologies: ["Godot", "Blender"],
       html5FileId: upload.id,
       githubUrl: "https://github.com/synthetic/fenerli-kus",
+      draftRevision: 0,
     });
     assert.match(saved1.slug, /^fenerli-kus-[a-f0-9]{8}$/, "slug must derive from title + random hex without team ID");
-    assert.equal(saved1.slug.includes(fx.teamId), false);
+    const slugPrefix = saved1.slug.replace(/-[a-f0-9]{8}$/, "");
+    assert.equal(slugPrefix, "fenerli-kus");
+    assert.equal(slugPrefix.includes(fx.teamId), false);
 
     const [first, dup] = await Promise.all([
-      services.games.submitTeamGame(fx.participant, fx.slug, "same-request-key-001"),
-      services.games.submitTeamGame(fx.participant, fx.slug, "same-request-key-001"),
+      services.games.submitTeamGame(fx.participant, fx.slug, "same-request-key-001", saved1.draftRevision),
+      services.games.submitTeamGame(fx.participant, fx.slug, "same-request-key-001", saved1.draftRevision),
     ]);
     assert.equal(first.versionNumber, 1);
     assert.equal(dup.id, first.id);
     assert.equal(dup.repeated, true);
 
     const [diffA, diffB] = await Promise.all([
-      services.games.submitTeamGame(fx.participant, fx.slug, "diff-request-key-001"),
-      services.games.submitTeamGame(fx.participant, fx.slug, "diff-request-key-002"),
+      services.games.submitTeamGame(fx.participant, fx.slug, "diff-request-key-001", saved1.draftRevision),
+      services.games.submitTeamGame(fx.participant, fx.slug, "diff-request-key-002", saved1.draftRevision),
     ]);
     assert.notEqual(diffA.id, diffB.id);
     assert.deepEqual([diffA.versionNumber, diffB.versionNumber].sort((a, b) => a - b), [2, 3]);
@@ -713,7 +719,7 @@ test("G03 AC-13 deadlines, slug permanence, concurrent submissions, and submit/p
     const gameId = (await pool.query("SELECT id::text FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint", [fx.eventId, fx.teamId])).rows[0].id;
     await pool.query("UPDATE event_jam_settings SET ends_at = clock_timestamp() WHERE event_id = $1::bigint", [fx.eventId]);
     const [submitRace, pinRace] = await Promise.allSettled([
-      services.games.submitTeamGame(fx.participant, fx.slug, "race-submit-key-009"),
+      services.games.submitTeamGame(fx.participant, fx.slug, "race-submit-key-009", saved1.draftRevision),
       services.games.pinJuryVersions(fx.organizer, fx.slug),
     ]);
     assert.equal(submitRace.status, "rejected");
@@ -729,6 +735,7 @@ test("G03 AC-13 deadlines, slug permanence, concurrent submissions, and submit/p
       title: "Tamamen Farklı Yeni Başlık",
       html5FileId: upload.id,
       githubUrl: "https://github.com/synthetic/fenerli-kus",
+      draftRevision: saved1.draftRevision,
     });
     assert.equal(savedAfterUnpub.slug, saved1.slug, "slug must never change after first publication");
   } finally {
@@ -742,10 +749,10 @@ test("G03 organizer jury pin rules and previous-generation teams", async () => {
   try {
     const fx = await createFixture(pool, "pin");
     await pool.query("UPDATE event_jam_settings SET ends_at = NULL WHERE event_id = $1::bigint", [fx.eventId]);
-    await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "Oyun 1", githubUrl: "https://github.com/synthetic/game-1" });
-    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "pin-v1-key-0001");
-    await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "Oyun 1 v2", githubUrl: "https://github.com/synthetic/game-1" });
-    const v2 = await services.games.submitTeamGame(fx.participant, fx.slug, "pin-v2-key-0002");
+    const pinDraft1 = await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "Oyun 1", githubUrl: "https://github.com/synthetic/game-1", draftRevision: 0 });
+    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "pin-v1-key-0001", pinDraft1.draftRevision);
+    const pinDraft2 = await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "Oyun 1 v2", githubUrl: "https://github.com/synthetic/game-1", draftRevision: pinDraft1.draftRevision });
+    const v2 = await services.games.submitTeamGame(fx.participant, fx.slug, "pin-v2-key-0002", pinDraft2.draftRevision);
 
     const openState = await services.games.getOrganizerGames(fx.organizer, fx.slug);
     assert.equal(openState.contest.ended, false, "unset ends_at must not be treated as ended");
@@ -756,8 +763,8 @@ test("G03 organizer jury pin rules and previous-generation teams", async () => {
     await assert.rejects(() => services.games.pinJuryVersions(fx.organizer, fx.slug), (err) => err.code === "CONFLICT");
     await assert.rejects(() => services.games.pinJuryVersions(fx.organizer, fx.slug, "erken", fx.teamId, v1.id), (err) => err.code === "CONFLICT");
 
-    await services.games.saveTeamGameDraft(fx.otherTeamMember, fx.slug, { title: "Eski Takım Oyunu", githubUrl: "https://github.com/synthetic/game-old" });
-    await services.games.submitTeamGame(fx.otherTeamMember, fx.slug, "old-team-key-001");
+    const oldDraft = await services.games.saveTeamGameDraft(fx.otherTeamMember, fx.slug, { title: "Eski Takım Oyunu", githubUrl: "https://github.com/synthetic/game-old", draftRevision: 0 });
+    await services.games.submitTeamGame(fx.otherTeamMember, fx.slug, "old-team-key-001", oldDraft.draftRevision);
     await pool.query("UPDATE event_team_memberships SET active = false, ended_at = clock_timestamp(), ended_by = $2, end_reason = 'redistribute' WHERE event_id = $1::bigint AND team_id = $3::bigint", [fx.eventId, fx.organizer.userId, fx.otherTeamId]);
     await pool.query("UPDATE event_teams SET active = false, ended_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint", [fx.eventId, fx.otherTeamId]);
 
@@ -825,14 +832,15 @@ test("G03 full role matrix, signed preview isolation (AC-23), draft media, Origi
     for (const id of [coverUpload.id, zipUpload.id]) {
       storedPaths.push((await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [id])).rows[0].storage_relative_path);
     }
-    await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+    const authDraft = await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
       title: "İzole Oyun",
       coverFileId: coverUpload.id,
       html5FileId: zipUpload.id,
       githubUrl: "https://github.com/synthetic/isolated",
+      draftRevision: 0,
     });
-    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "auth-v1-key-0001");
-    const v2 = await services.games.submitTeamGame(fx.participant, fx.slug, "auth-v2-key-0002");
+    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "auth-v1-key-0001", authDraft.draftRevision);
+    const v2 = await services.games.submitTeamGame(fx.participant, fx.slug, "auth-v2-key-0002", authDraft.draftRevision);
 
     // Draft media access: owner team ok, other team / instructor / jury / solo denied
     assert.ok(await services.games.getDraftMediaFile(fx.participant, fx.slug, coverUpload.id));
@@ -981,6 +989,438 @@ test("G03 190 MB synthetic ZIP streams without proportional RSS spike", async ()
     storedPath = "";
   } finally {
     if (timer) clearInterval(timer);
+    if (storedPath) await services.games.removeStoredGame(storedPath).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #1: Turkish, emoji, quote, newline download names return 200 with ASCII filename and RFC 5987 filename*", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  const storedPaths = [];
+  try {
+    const fx = await createFixture(pool, "dlname");
+    const names = ["Yıldız.zip", 'Oyun🎮"test\r\n.zip', "Çığlık Şölen'i (v1).zip"];
+    for (let i = 0; i < names.length; i += 1) {
+      const name = names[i];
+      const zip = deflatedZip({ "index.html": `<!doctype html><p>${i}</p>` });
+      const upload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "download_zip", name));
+      storedPaths.push((await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [upload.id])).rows[0].storage_relative_path);
+      const teamState = await services.games.getTeamGame(fx.participant, fx.slug);
+      await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+        title: `İndirme Testi ${i}`,
+        downloadFileId: upload.id,
+        draftRevision: teamState.draftRevision ?? 0,
+      });
+      const updatedState = await services.games.getTeamGame(fx.participant, fx.slug);
+      const version = await services.games.submitTeamGame(fx.participant, fx.slug, `dl-name-key-${i}-0001`, updatedState.draftRevision ?? 0);
+      const token = (await services.games.createTeamGamePreview(fx.participant, fx.slug, version.id)).token;
+      const mode = `p_${token}`;
+      const res = await services.contentRoute.GET(
+        new Request(`http://127.0.0.1:3000/api/game-content/${version.id}/${mode}/download/${upload.id}`),
+        { params: Promise.resolve({ versionId: version.id, resource: [mode, "download", upload.id] }) },
+      );
+      assert.equal(res.status, 200, `download failed for ${JSON.stringify(name)}`);
+      const disp = res.headers.get("content-disposition") ?? "";
+      const asciiMatch = /filename="([^"]*)"/.exec(disp);
+      assert.ok(asciiMatch, `missing filename attribute in ${disp}`);
+      assert.match(asciiMatch[1], /^[\x20-\x7e]+$/, `filename must be ASCII only: ${asciiMatch[1]}`);
+      assert.doesNotMatch(asciiMatch[1], /[\r\n"\\]/);
+      const utf8Match = /filename\*=UTF-8''([^;\s]+)/.exec(disp);
+      assert.ok(utf8Match, `missing filename* attribute in ${disp}`);
+      const decoded = decodeURIComponent(utf8Match[1]);
+      assert.doesNotMatch(decoded, /[\r\n"\\]/);
+      if (i === 0) {
+        assert.equal(decoded, "Yıldız.zip");
+        assert.equal(asciiMatch[1], "Yildiz.zip");
+      }
+      if (i === 1) {
+        assert.ok(decoded.includes("🎮"), `emoji should be preserved in filename*: ${decoded}`);
+      }
+      await readStreamWithTimeout(res.body);
+    }
+
+    // Also test public download for Turkish name
+    await pool.query("UPDATE event_jam_settings SET ends_at = clock_timestamp() - interval '1 minute' WHERE event_id = $1::bigint", [fx.eventId]);
+    const gameRow = (await pool.query("SELECT id::text, slug FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint", [fx.eventId, fx.teamId])).rows[0];
+    const v1 = (await pool.query("SELECT id::text, version_number FROM event_game_versions WHERE game_id = $1::bigint ORDER BY version_number ASC LIMIT 1", [gameRow.id])).rows[0];
+    await services.games.publishGameVersion(fx.organizer, fx.slug, gameRow.id, v1.id);
+    const pubRef = `${gameRow.slug}.v${v1.version_number}`;
+    const pubRes = await services.contentRoute.GET(
+      new Request(`http://127.0.0.1:3000/api/game-content/${pubRef}/public/download`),
+      { params: Promise.resolve({ versionId: pubRef, resource: ["public", "download"] }) },
+    );
+    assert.equal(pubRes.status, 200);
+    const pubDisp = pubRes.headers.get("content-disposition") ?? "";
+    assert.match(/filename="([^"]*)"/.exec(pubDisp)?.[1] ?? "", /^[\x20-\x7e]+$/);
+    assert.equal(decodeURIComponent(/filename\*=UTF-8''([^;\s]+)/.exec(pubDisp)?.[1] ?? ""), "Yıldız.zip");
+    await readStreamWithTimeout(pubRes.body);
+  } finally {
+    for (const p of storedPaths) await services.games.removeStoredGame(p).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #2: subfolder game index.html redirects with relative Location (no host leakage)", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  let storedPath = "";
+  try {
+    const fx = await createFixture(pool, "subdir");
+    const zip = deflatedZip({ "oyun/index.html": "<!doctype html><p>nested ok</p>" });
+    const upload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "html5_zip", "subdir.zip"));
+    storedPath = (await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [upload.id])).rows[0].storage_relative_path;
+    const s0 = await services.games.getTeamGame(fx.participant, fx.slug);
+    await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "Alt Klasör", html5FileId: upload.id, draftRevision: s0.draftRevision ?? 0 });
+    const s1 = await services.games.getTeamGame(fx.participant, fx.slug);
+    const version = await services.games.submitTeamGame(fx.participant, fx.slug, "subdir-test-key-001", s1.draftRevision ?? 0);
+    const token = (await services.games.createTeamGamePreview(fx.participant, fx.slug, version.id)).token;
+    const mode = `p_${token}`;
+    const res = await services.contentRoute.GET(
+      new Request(`https://localhost:3107/api/game-content/${version.id}/${mode}/index.html`, {
+        headers: { host: "127.0.0.1:4000" },
+      }),
+      { params: Promise.resolve({ versionId: version.id, resource: [mode, "index.html"] }) },
+    );
+    assert.equal(res.status, 307);
+    const loc = res.headers.get("location") ?? "";
+    assert.equal(loc, `/api/game-content/${version.id}/${mode}/oyun/index.html`, `Location must be relative, got: ${loc}`);
+  } finally {
+    if (storedPath) await services.games.removeStoredGame(storedPath).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #3: HEAD requests and aborted GET streams do not leak open ZIP file descriptors", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  let storedPath = "";
+  const countOpenZipFds = (targetName) => {
+    const out = execFileSync("/usr/sbin/lsof", ["-nP", "-p", String(process.pid)], { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    return out.split("\n").filter((line) => line.includes(targetName)).length;
+  };
+  try {
+    const fx = await createFixture(pool, "headfd");
+    const zip = deflatedZip({ "index.html": "<!doctype html><p>head test</p>".repeat(5000) });
+    const upload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "html5_zip", "head.zip"));
+    storedPath = (await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [upload.id])).rows[0].storage_relative_path;
+    const s0 = await services.games.getTeamGame(fx.participant, fx.slug);
+    await services.games.saveTeamGameDraft(fx.participant, fx.slug, { title: "HEAD Test", html5FileId: upload.id, draftRevision: s0.draftRevision ?? 0 });
+    const s1 = await services.games.getTeamGame(fx.participant, fx.slug);
+    const version = await services.games.submitTeamGame(fx.participant, fx.slug, "head-fd-key-00001", s1.draftRevision ?? 0);
+    const token = (await services.games.createTeamGamePreview(fx.participant, fx.slug, version.id)).token;
+    const mode = `p_${token}`;
+
+    const before = countOpenZipFds(storedPath);
+    for (let i = 0; i < 20; i += 1) {
+      const res = await services.contentRoute.HEAD(
+        new Request(`http://127.0.0.1:3000/api/game-content/${version.id}/${mode}/index.html`, { method: "HEAD" }),
+        { params: Promise.resolve({ versionId: version.id, resource: [mode, "index.html"] }) },
+      );
+      assert.equal(res.status, 200);
+      assert.ok(Number(res.headers.get("content-length")) > 0);
+    }
+    const afterHead = countOpenZipFds(storedPath);
+    assert.equal(afterHead - before, 0, `HEAD requests leaked ${afterHead - before} open ZIP fds`);
+
+    // Abort GET mid-stream
+    for (let i = 0; i < 5; i += 1) {
+      const res = await services.contentRoute.GET(
+        new Request(`http://127.0.0.1:3000/api/game-content/${version.id}/${mode}/index.html`),
+        { params: Promise.resolve({ versionId: version.id, resource: [mode, "index.html"] }) },
+      );
+      assert.equal(res.status, 200);
+      const reader = res.body.getReader();
+      await reader.read();
+      await reader.cancel();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const afterAbort = countOpenZipFds(storedPath);
+    assert.equal(afterAbort - before, 0, `Aborted GET streams leaked ${afterAbort - before} open ZIP fds`);
+  } finally {
+    if (storedPath) await services.games.removeStoredGame(storedPath).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #4: draft revision prevents two teammates from overwriting or submitting stale drafts", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  const storedPaths = [];
+  try {
+    const fx = await createFixture(pool, "conc");
+    const a0 = await services.games.getTeamGame(fx.participant, fx.slug);
+    const b0 = await services.games.getTeamGame(fx.participantB, fx.slug);
+    assert.equal(typeof a0.draftRevision, "number", "getTeamGame must return draftRevision");
+    assert.equal(a0.draftRevision, 0);
+    assert.equal(b0.draftRevision, 0);
+
+    // Upload by A does not bump draftRevision
+    const zip = deflatedZip({ "index.html": "<!doctype html><p>team</p>" });
+    const up = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "html5_zip", "team.zip"));
+    storedPaths.push((await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [up.id])).rows[0].storage_relative_path);
+    const aAfterUp = await services.games.getTeamGame(fx.participant, fx.slug);
+    assert.equal(aAfterUp.draftRevision, 0, "uploading file must not increment draftRevision");
+
+    // Removing an unsaved file does not bump draftRevision
+    const tempZip = deflatedZip({ "index.html": "<!doctype html><p>tmp</p>" });
+    const upTmp = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(tempZip, "download_zip", "tmp.zip"));
+    const rmUnsaved = await services.games.removeDraftFile(fx.participant, fx.slug, upTmp.id);
+    assert.equal(rmUnsaved.draftChanged, false);
+    assert.equal((await services.games.getTeamGame(fx.participant, fx.slug)).draftRevision, 0);
+
+    // Member A saves with draftRevision 0 -> becomes 1
+    const savedA = await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+      title: "Ortak Oyun",
+      shortDescription: "A açıklaması",
+      html5FileId: up.id,
+      draftRevision: 0,
+    });
+    assert.equal(savedA.draftRevision, 1);
+
+    // Member B tries to save with stale revision 0 -> 409 CONFLICT, nothing overwritten
+    await assert.rejects(
+      () => services.games.saveTeamGameDraft(fx.participantB, fx.slug, {
+        title: "Ortak Oyun",
+        genre: "Bulmaca",
+        draftRevision: 0,
+      }),
+      (err) => err.code === "CONFLICT" && /Takım arkadaşın taslağı değiştirdi/.test(err.message),
+    );
+    const afterStaleSave = await services.games.getTeamGame(fx.participant, fx.slug);
+    assert.equal(afterStaleSave.draft.shortDescription, "A açıklaması");
+    assert.equal(afterStaleSave.draft.html5FileId, up.id);
+    assert.equal(afterStaleSave.draftRevision, 1);
+
+    // Member B tries to submit with stale revision 0 -> 409 CONFLICT, no version created
+    await assert.rejects(
+      () => services.games.submitTeamGame(fx.participantB, fx.slug, "stale-submit-key-001", 0),
+      (err) => err.code === "CONFLICT" && /Takım arkadaşın taslağı değiştirdi/.test(err.message),
+    );
+    assert.equal((await pool.query("SELECT count(*)::int AS c FROM event_game_versions WHERE event_id = $1::bigint", [fx.eventId])).rows[0].c, 0);
+
+    // Missing draftRevision rejected with 400 VALIDATION_ERROR
+    await assert.rejects(
+      () => services.games.saveTeamGameDraft(fx.participantB, fx.slug, { title: "Missing Rev" }),
+      (err) => err.code === "VALIDATION_ERROR",
+    );
+
+    // Removing a SAVED draft file increments draftRevision and returns it
+    const rmSaved = await services.games.removeDraftFile(fx.participant, fx.slug, up.id);
+    assert.equal(rmSaved.draftChanged, true);
+    assert.equal(rmSaved.draftRevision, 2);
+    storedPaths.length = 0;
+
+    // Member A (now at revision 2) can save again; stale revision 1 fails with 409
+    await assert.rejects(
+      () => services.games.saveTeamGameDraft(fx.participantB, fx.slug, { title: "Eski", draftRevision: 1 }),
+      (err) => err.code === "CONFLICT",
+    );
+    const savedA2 = await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+      title: "Ortak Oyun",
+      githubUrl: "https://github.com/synthetic/common",
+      draftRevision: 2,
+    });
+    assert.equal(savedA2.draftRevision, 3);
+    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "fresh-submit-key-001", 3);
+    assert.equal(v1.versionNumber, 1);
+  } finally {
+    for (const p of storedPaths) await services.games.removeStoredGame(p).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #5: DB rejects mutation of history, delivered version files, delivered zip entries, and game identity", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  let storedPath = "";
+  try {
+    const fx = await createFixture(pool, "dbimm");
+    const zip = deflatedZip({ "index.html": "<!doctype html><p>imm</p>" });
+    const upload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "html5_zip", "imm.zip"));
+    storedPath = (await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [upload.id])).rows[0].storage_relative_path;
+    const extraZip = deflatedZip({ "index.html": "<!doctype html><p>extra</p>" });
+    const extraUpload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(extraZip, "download_zip", "extra.zip"));
+    const extraPath = (await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [extraUpload.id])).rows[0].storage_relative_path;
+
+    const s0 = await services.games.getTeamGame(fx.participant, fx.slug);
+    await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+      title: "SQL Değişmezlik",
+      html5FileId: upload.id,
+      draftRevision: s0.draftRevision ?? 0,
+    });
+    const s1 = await services.games.getTeamGame(fx.participant, fx.slug);
+    const version = await services.games.submitTeamGame(fx.participant, fx.slug, "dbimm-submit-key-001", s1.draftRevision ?? 0);
+    const gameId = (await pool.query("SELECT id::text FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint", [fx.eventId, fx.teamId])).rows[0].id;
+
+    await pool.query("UPDATE event_jam_settings SET ends_at = clock_timestamp() - interval '1 minute' WHERE event_id = $1::bigint", [fx.eventId]);
+    await services.games.pinJuryVersions(fx.organizer, fx.slug, "İlk sabitleme", fx.teamId, version.id);
+    await services.games.publishGameVersion(fx.organizer, fx.slug, gameId, version.id);
+
+    // Pin & publication history immutable
+    await assert.rejects(() => pool.query("UPDATE event_game_pin_history SET reason = 'hacked' WHERE game_id = $1::bigint", [gameId]), /immutable/);
+    await assert.rejects(() => pool.query("DELETE FROM event_game_pin_history WHERE game_id = $1::bigint", [gameId]), /immutable/);
+    await assert.rejects(() => pool.query("UPDATE event_game_publication_history SET reason = 'hacked' WHERE game_id = $1::bigint", [gameId]), /immutable/);
+    await assert.rejects(() => pool.query("DELETE FROM event_game_publication_history WHERE game_id = $1::bigint", [gameId]), /immutable/);
+
+    // Late INSERT into delivered version's file set rejected
+    await assert.rejects(
+      () => pool.query("INSERT INTO event_game_version_files(event_id, game_id, version_id, file_id) VALUES($1::bigint, $2::bigint, $3::bigint, $4::uuid)", [fx.eventId, gameId, version.id, extraUpload.id]),
+      /immutable/,
+    );
+
+    // INSERT / UPDATE / DELETE on delivered ZIP entries rejected
+    await assert.rejects(
+      () => pool.query("INSERT INTO event_game_zip_entries(file_id, asset_path, uncompressed_size) VALUES($1::uuid, 'extra.js', 10)", [upload.id]),
+      /immutable/,
+    );
+    await assert.rejects(
+      () => pool.query("UPDATE event_game_zip_entries SET uncompressed_size = 999 WHERE file_id = $1::uuid", [upload.id]),
+      /immutable/,
+    );
+    await assert.rejects(
+      () => pool.query("DELETE FROM event_game_zip_entries WHERE file_id = $1::uuid", [upload.id]),
+      /immutable/,
+    );
+
+    // Real game cannot be disguised as demo
+    await assert.rejects(
+      () => pool.query("UPDATE event_games SET is_demo = true, team_id = NULL WHERE id = $1::bigint", [gameId]),
+      /immutable/,
+    );
+    await assert.rejects(
+      () => pool.query("UPDATE event_games SET team_id = NULL WHERE id = $1::bigint", [gameId]),
+      /immutable/,
+    );
+    await assert.rejects(
+      () => pool.query("UPDATE event_games SET is_demo = true WHERE id = $1::bigint", [gameId]),
+      /immutable/,
+    );
+
+    // Even with remove_demo_games = 'on', non-demo game records cannot be deleted
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('gamejam.remove_demo_games', 'on', true)");
+      await assert.rejects(() => client.query("DELETE FROM event_game_pin_history WHERE game_id = $1::bigint", [gameId]), /immutable/);
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+
+    // Draft file deletion still works (even with zip entries cascade)
+    const draftHtml5 = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "download_zip", "del.zip")).catch(() => null);
+    if (draftHtml5) {
+      await services.games.removeDraftFile(fx.participant, fx.slug, draftHtml5.id);
+    }
+    await pool.query("DELETE FROM event_game_files WHERE id = $1::uuid", [extraUpload.id]);
+    await services.games.removeStoredGame(extraPath).catch(() => undefined);
+  } finally {
+    if (storedPath) await services.games.removeStoredGame(storedPath).catch(() => undefined);
+  }
+});
+
+test("G03 P02-fix #6: tricky ZIP filenames (İ.txt+i.txt, >512 chars, U+0085) return 400 (never 500)", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  const fx = await createFixture(pool, "zipname");
+
+  const turkishDup = deflatedZip({ "index.html": "<p>ok</p>", "İ.txt": "1", "i.txt": "2" });
+  await assert.rejects(
+    () => services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(turkishDup, "html5_zip", "trdup.zip")),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+
+  const longPath = `${"a".repeat(510)}.txt`;
+  const longZip = deflatedZip({ "index.html": "<p>ok</p>", [longPath]: "x" });
+  await assert.rejects(
+    () => services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(longZip, "html5_zip", "long.zip")),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+
+  const nelZip = deflatedZip({ "index.html": "<p>ok</p>", "bad\u0085name.txt": "x" });
+  await assert.rejects(
+    () => services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(nelZip, "html5_zip", "nel.zip")),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+});
+
+test("G03 P02-fix #7: player, team, and organizer iframes enforce sandbox without allow-same-origin", () => {
+  const files = [
+    "src/app/components/game-player.tsx",
+    "src/app/components/game-submission-panel.tsx",
+    "src/app/components/organizer-games-panel.tsx",
+  ];
+  for (const rel of files) {
+    const source = readFileSync(join(root, rel), "utf8");
+    const iframes = source.match(/<iframe\b[^>]*>/gs) ?? [];
+    assert.equal(iframes.length, 1, `${rel} must contain exactly one iframe`);
+    const tag = iframes[0];
+    assert.match(tag, /sandbox="allow-scripts allow-pointer-lock"/, `${rel} iframe must set strict sandbox`);
+    assert.doesNotMatch(source, /allow-same-origin/, `${rel} must never contain allow-same-origin`);
+    assert.match(tag, /referrerPolicy="no-referrer"/, `${rel} iframe must set no-referrer`);
+  }
+});
+
+test("G03 P02-fix #10: published game can be unpublished with reason even after deadline extension", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  const fx = await createFixture(pool, "unpubext");
+  const s0 = await services.games.getTeamGame(fx.participant, fx.slug);
+  await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+    title: "Uzatma Sonrası Oyun",
+    githubUrl: "https://github.com/synthetic/ext-game",
+    draftRevision: s0.draftRevision ?? 0,
+  });
+  const s1 = await services.games.getTeamGame(fx.participant, fx.slug);
+  const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "unpub-ext-key-0001", s1.draftRevision ?? 0);
+  const gameId = (await pool.query("SELECT id::text FROM event_games WHERE event_id = $1::bigint AND team_id = $2::bigint", [fx.eventId, fx.teamId])).rows[0].id;
+  await pool.query("UPDATE event_jam_settings SET ends_at = clock_timestamp() - interval '1 minute' WHERE event_id = $1::bigint", [fx.eventId]);
+  await services.games.publishGameVersion(fx.organizer, fx.slug, gameId, v1.id);
+
+  // Extend deadline so contest is open again
+  await pool.query("UPDATE event_jam_settings SET ends_at = clock_timestamp() + interval '2 hours' WHERE event_id = $1::bigint", [fx.eventId]);
+  // Reason still required
+  await assert.rejects(
+    () => services.games.publishGameVersion(fx.organizer, fx.slug, gameId, v1.id, "", true),
+    (err) => err.code === "VALIDATION_ERROR",
+  );
+  // Unpublish succeeds with reason
+  const res = await services.games.publishGameVersion(fx.organizer, fx.slug, gameId, v1.id, "Süre uzatıldı, içerik düzeltilecek", true);
+  assert.equal(res.published, false);
+  const row = (await pool.query("SELECT published_version_id FROM event_games WHERE id = $1::bigint", [gameId])).rows[0];
+  assert.equal(row.published_version_id, null);
+});
+
+test("G03 P02-fix #11: deactivated account's existing signed preview URL is closed immediately", async () => {
+  const services = sharedServices;
+  const pool = sharedPool;
+  let storedPath = "";
+  try {
+    const fx = await createFixture(pool, "deact");
+    const zip = deflatedZip({ "index.html": "<!doctype html><p>private</p>" });
+    const upload = await services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(zip, "html5_zip", "priv.zip"));
+    storedPath = (await pool.query("SELECT storage_relative_path FROM event_game_files WHERE id = $1::uuid", [upload.id])).rows[0].storage_relative_path;
+    const s0 = await services.games.getTeamGame(fx.participant, fx.slug);
+    await services.games.saveTeamGameDraft(fx.participant, fx.slug, {
+      title: "Pasif Hesap Testi",
+      html5FileId: upload.id,
+      draftRevision: s0.draftRevision ?? 0,
+    });
+    const s1 = await services.games.getTeamGame(fx.participant, fx.slug);
+    const v1 = await services.games.submitTeamGame(fx.participant, fx.slug, "deact-test-key-001", s1.draftRevision ?? 0);
+    const token = (await services.games.createTeamGamePreview(fx.participant, fx.slug, v1.id)).token;
+    const mode = `p_${token}`;
+
+    const beforeRes = await services.contentRoute.GET(
+      new Request(`http://127.0.0.1:3000/api/game-content/${v1.id}/${mode}/index.html`),
+      { params: Promise.resolve({ versionId: v1.id, resource: [mode, "index.html"] }) },
+    );
+    assert.equal(beforeRes.status, 200);
+    await readStreamWithTimeout(beforeRes.body);
+
+    await pool.query("UPDATE user_profiles SET account_status = 'inactive', deactivated_at = clock_timestamp() WHERE user_id = $1", [fx.participant.userId]);
+    const afterRes = await services.contentRoute.GET(
+      new Request(`http://127.0.0.1:3000/api/game-content/${v1.id}/${mode}/index.html`),
+      { params: Promise.resolve({ versionId: v1.id, resource: [mode, "index.html"] }) },
+    );
+    assert.equal(afterRes.status, 404);
+  } finally {
     if (storedPath) await services.games.removeStoredGame(storedPath).catch(() => undefined);
   }
 });

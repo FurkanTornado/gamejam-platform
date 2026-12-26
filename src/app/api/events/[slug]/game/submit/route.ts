@@ -8,6 +8,14 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const principal = await requireAuthenticatedPrincipal(request.headers), { slug } = await params;
     const body = await request.json().catch(() => null);
-    return Response.json(await submitTeamGame(principal, slug, typeof body?.submissionKey === "string" ? body.submissionKey : ""), { headers: { "Cache-Control": "no-store" } });
+    return Response.json(
+      await submitTeamGame(
+        principal,
+        slug,
+        typeof body?.submissionKey === "string" ? body.submissionKey : "",
+        body?.draftRevision,
+      ),
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) { return toJsonErrorResponse(error); }
 }

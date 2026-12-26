@@ -63,10 +63,16 @@ function safeEntryPath(name: string): string | null {
   }
   const directory = name.endsWith("/");
   const parts = (directory ? name.slice(0, -1) : name).split("/");
-  if (parts.some((part) => !part || part === "." || part === ".." || /[\u0000-\u001f\u007f]/.test(part))) {
+  if (parts.some((part) => !part || part === "." || part === ".." || /[\u0000-\u001f\u007f-\u009f]/.test(part))) {
     return null;
   }
   return parts.join("/") + (directory ? "/" : "");
+}
+
+function zipPathFoldKeys(safePath: string): string[] {
+  const lower = safePath.toLocaleLowerCase("en-US");
+  const pgFold = lower.replace(/i\u0307/g, "i");
+  return pgFold === lower ? [lower] : [lower, pgFold];
 }
 
 function isSymlink(entry: Entry): boolean {
@@ -123,12 +129,15 @@ export async function inspectHtml5Zip(filePath: string): Promise<CheckedZipEntry
       if (!safePath || isSymlink(entry) || entry.isEncrypted()) {
         return fail("ZIP içinde güvenli olmayan yol, sembolik bağlantı veya şifreli dosya var.");
       }
+      if (Array.from(safePath).length > 512) {
+        return fail("ZIP içindeki dosya yolu 512 karakter sınırını aşıyor.");
+      }
 
-      const folded = safePath.toLocaleLowerCase("en-US");
-      if (seen.has(folded)) {
+      const foldKeys = zipPathFoldKeys(safePath);
+      if (foldKeys.some((key) => seen.has(key))) {
         return fail("ZIP içinde büyük/küçük harf farkıyla yinelenen dosya yolu var.");
       }
-      seen.add(folded);
+      for (const key of foldKeys) seen.add(key);
 
       const ignored = isIgnoredMetadataEntry(safePath);
       if (!ignored && !safePath.endsWith("/")) {
@@ -194,48 +203,71 @@ export async function inspectHtml5Zip(filePath: string): Promise<CheckedZipEntry
   });
 }
 
-export async function streamZipEntry(filePath: string, expectedPath: string): Promise<{ stream: Readable; size: number }> {
-  const zip = await openZip(filePath);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    zip.on("error", () => {
-      if (!settled) {
-        settled = true;
-        reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
-      }
-      zip.close();
-    });
-    zip.on("entry", (entry: Entry) => {
-      if (settled) return;
-      if (entry.fileName !== expectedPath) {
-        zip.readEntry();
-        return;
-      }
-      if (entry.isEncrypted() || isSymlink(entry) || !safeEntryPath(entry.fileName) || isIgnoredMetadataEntry(entry.fileName)) {
-        settled = true;
-        zip.close();
-        reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
-        return;
-      }
-      zip.openReadStream(entry, (error, stream) => {
-        if (error || !stream) {
+function findValidZipEntry(filePath: string, expectedPath: string): Promise<{ zip: ZipFile; entry: Entry }> {
+  return openZip(filePath).then(
+    (zip) =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        zip.on("error", () => {
+          if (!settled) {
+            settled = true;
+            reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
+          }
+          zip.close();
+        });
+        zip.on("entry", (entry: Entry) => {
+          if (settled) return;
+          if (entry.fileName !== expectedPath) {
+            zip.readEntry();
+            return;
+          }
+          if (entry.isEncrypted() || isSymlink(entry) || !safeEntryPath(entry.fileName) || isIgnoredMetadataEntry(entry.fileName)) {
+            settled = true;
+            zip.close();
+            reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
+            return;
+          }
+          settled = true;
+          resolve({ zip, entry });
+        });
+        zip.on("end", () => {
+          if (settled) return;
           settled = true;
           zip.close();
           reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
-          return;
-        }
-        settled = true;
-        stream.once("close", () => zip.close());
-        resolve({ stream, size: entry.uncompressedSize });
-      });
+        });
+        zip.readEntry();
+      }),
+  );
+}
+
+export async function getZipEntryMeta(filePath: string, expectedPath: string): Promise<{ size: number }> {
+  const { zip, entry } = await findValidZipEntry(filePath, expectedPath);
+  const size = entry.uncompressedSize;
+  zip.close();
+  return { size };
+}
+
+export async function streamZipEntry(filePath: string, expectedPath: string): Promise<{ stream: Readable; size: number }> {
+  const { zip, entry } = await findValidZipEntry(filePath, expectedPath);
+  let closed = false;
+  const closeZip = () => {
+    if (closed) return;
+    closed = true;
+    zip.close();
+  };
+  return new Promise((resolve, reject) => {
+    zip.openReadStream(entry, (error, stream) => {
+      if (error || !stream) {
+        closeZip();
+        reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
+        return;
+      }
+      stream.once("close", closeZip);
+      stream.once("error", closeZip);
+      stream.once("end", closeZip);
+      resolve({ stream, size: entry.uncompressedSize });
     });
-    zip.on("end", () => {
-      if (settled) return;
-      settled = true;
-      zip.close();
-      reject(new AppError("NOT_FOUND", "Oyun dosyası bulunamadı."));
-    });
-    zip.readEntry();
   });
 }
 

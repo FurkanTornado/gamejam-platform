@@ -38,6 +38,9 @@
 .full { grid-column: 1/-1; }
 .notice { padding: 10px 12px; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--text-primary); }
 .error { padding: 10px 12px; border-radius: var(--radius-xs); background: #8b1e2d22; color: #b22b3e; }
+.conflictBox { display: grid; gap: 10px; margin-block: 14px; padding: 14px 16px; border: 1px solid #b22b3e; border-radius: var(--radius-xs); background: #8b1e2d18; color: var(--text-primary); }
+.conflictBox p { margin: 0; }
+.conflictTitle { font-weight: 700; }
 .progress { display: grid; gap: 8px; margin-block: 14px; }
 .progress progress { width: 100%; }
 .fileList { padding: 0; list-style: none; }
