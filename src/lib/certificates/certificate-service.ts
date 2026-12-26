@@ -6,7 +6,6 @@ import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
 import { hasActiveRole, lockEvent } from '@/lib/teams/team-repository';
 import { enforceRateLimit, extractClientIpForHmac } from '@/lib/voting/rate-limit';
-import { generateCertificatePdf } from './certificate-pdf';
 import {
   ALLOWED_TEMPLATE_PLACEHOLDERS,
   CERTIFICATE_NUMBER_RE,
@@ -814,6 +813,7 @@ export async function renderAuthorizedCertificatePdf(
       }
     })();
 
+    const { generateCertificatePdf } = await import('./certificate-pdf');
     const buffer = await generateCertificatePdf({
       certificateNumber: cert.certificateNumber,
       recipientName: cert.recipientName,
