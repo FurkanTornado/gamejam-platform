@@ -1,0 +1,20 @@
+import { requireAuthenticatedPrincipal } from "@/lib/auth/session-service";
+import { toJsonErrorResponse } from "@/lib/errors/http-error";
+import { getTeamGame, saveTeamGameDraft } from "@/lib/games/game-service";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+type Context = { params: Promise<{ slug: string }> };
+const headers = { "Cache-Control": "no-store" };
+export async function GET(request: Request, { params }: Context) {
+  try {
+    const principal = await requireAuthenticatedPrincipal(request.headers), { slug } = await params;
+    return Response.json(await getTeamGame(principal, slug), { headers });
+  } catch (error) { return toJsonErrorResponse(error); }
+}
+export async function PUT(request: Request, { params }: Context) {
+  try {
+    const principal = await requireAuthenticatedPrincipal(request.headers), { slug } = await params;
+    const body = await request.json().catch(() => null);
+    return Response.json(await saveTeamGameDraft(principal, slug, body), { headers });
+  } catch (error) { return toJsonErrorResponse(error); }
+}

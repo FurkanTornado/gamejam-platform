@@ -14,6 +14,7 @@ export function SiteHeader() {
 
   const isHome = pathname === '/';
   const isArchive = pathname === '/archive';
+  const isGames = pathname.startsWith('/games');
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -56,6 +57,7 @@ export function SiteHeader() {
             >
               Arşiv
             </Link>
+            <Link className={styles.navLink} href="/games" aria-current={isGames ? 'page' : undefined}>Oyunlar</Link>
           </nav>
 
           <div className={styles.tools}>
@@ -108,6 +110,9 @@ export function SiteHeader() {
               >
                 <span>Arşiv</span>
                 <span aria-hidden="true">→</span>
+              </Link>
+              <Link className={styles.mobileNavLink} href="/games" aria-current={isGames ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
+                <span>Oyunlar</span><span aria-hidden="true">→</span>
               </Link>
               <Link
                 className={styles.mobileNavLink}

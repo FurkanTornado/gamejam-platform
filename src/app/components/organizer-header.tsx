@@ -106,6 +106,11 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
             label: 'Yarışma',
             active: pathname === `${baseEventHref}/jam`,
           },
+          {
+            href: `${baseEventHref}/games`,
+            label: 'Oyun teslimleri',
+            active: pathname === `${baseEventHref}/games`,
+          },
         ]
       : [];
 

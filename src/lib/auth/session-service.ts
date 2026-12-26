@@ -8,10 +8,17 @@ import {
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 
+export function rejectOpaqueWriteOrigin(requestHeaders: Headers): void {
+  if (requestHeaders.get('origin')?.trim().toLowerCase() === 'null') {
+    throw new AppError('FORBIDDEN', 'Yazma isteğinin kökeni kabul edilmedi.');
+  }
+}
+
 export async function getAuthenticatedPrincipal(
   requestHeaders: Headers,
 ): Promise<AuthenticatedPrincipal | null> {
   try {
+    rejectOpaqueWriteOrigin(requestHeaders);
     const sessionData = await getBetterAuth().api.getSession({
       headers: requestHeaders,
     });
