@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type PDFKit from 'pdfkit';
+import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import {
   CERTIFICATE_TYPE_LABELS,
@@ -8,12 +9,6 @@ import {
   type CertificateTemplate,
   type CertificateType,
 } from './certificate-types';
-
-const PDFDocument = (
-  typeof require === 'function'
-    ? require('pdfkit')
-    : eval('require')('pdfkit')
-) as typeof PDFKit;
 
 const FONT_DIR = path.join(process.cwd(), 'src', 'lib', 'certificates', 'fonts');
 
