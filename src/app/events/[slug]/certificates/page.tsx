@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { SiteHeader } from '@/app/components/site-header';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
-import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { listMyCertificatesForEvent } from '@/lib/certificates/certificate-service';
 import { CERTIFICATE_TYPE_LABELS } from '@/lib/certificates/certificate-types';
 import styles from '@/app/components/w05-panels.module.css';
@@ -20,7 +20,7 @@ export default async function EventCertificatesPage({
   if (!principal) {
     redirect(`/organizer/sign-in?mode=applicant&event=${encodeURIComponent(slug)}&section=certificates`);
   }
-  const event = await findEventBySlugForAuth(slug);
+  const event = await findVisibleEventBySlugForPrincipal(slug, principal);
   if (!event) notFound();
 
   const data = await listMyCertificatesForEvent(principal, event.slug);

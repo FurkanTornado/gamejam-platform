@@ -4,6 +4,7 @@ import { getDatabasePool } from '@/lib/db/pool';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { hasActiveRole, lockEvent } from '@/lib/teams/team-repository';
 import { enforceRateLimit, extractClientIpForHmac } from '@/lib/voting/rate-limit';
 import {
@@ -20,6 +21,21 @@ import type { SnapshotAward, SnapshotGameResult } from '@/lib/jury/jury-types';
 const CERT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const POSITIVE_BIGINT_RE = /^[1-9]\d{0,17}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const INVALID_UNICODE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function assertValidText(val: unknown, label: string, max: number, required = true): string {
+  if (val === undefined || val === null) {
+    if (required) throw new AppError('VALIDATION_ERROR', `${label} gereklidir.`);
+    return '';
+  }
+  if (typeof val !== 'string' || val.includes('\0') || INVALID_UNICODE.test(val)) {
+    throw new AppError('VALIDATION_ERROR', `${label} geçersiz.`);
+  }
+  const trimmed = val.trim();
+  if (required && !trimmed) throw new AppError('VALIDATION_ERROR', `${label} gereklidir.`);
+  if (trimmed.length > max) throw new AppError('VALIDATION_ERROR', `${label} en fazla ${max} karakter olabilir.`);
+  return trimmed;
+}
 
 function generateCertificateNumber(): string {
   const bytes = randomBytes(16);
@@ -45,25 +61,11 @@ function parseTemplate(raw: unknown): CertificateTemplate {
     throw new AppError('VALIDATION_ERROR', 'Belge şablonu geçersiz.');
   }
   const obj = raw as Record<string, unknown>;
-  const checkStr = (val: unknown, label: string, max: number, required = true): string => {
-    if (val === undefined || val === null) {
-      if (required) throw new AppError('VALIDATION_ERROR', `${label} gereklidir.`);
-      return '';
-    }
-    if (typeof val !== 'string' || val.includes('\0')) {
-      throw new AppError('VALIDATION_ERROR', `${label} geçersiz.`);
-    }
-    const trimmed = val.trim();
-    if (required && !trimmed) throw new AppError('VALIDATION_ERROR', `${label} gereklidir.`);
-    if (trimmed.length > max) throw new AppError('VALIDATION_ERROR', `${label} en fazla ${max} karakter olabilir.`);
-    return trimmed;
-  };
-
-  const title = checkStr(obj.title, 'Belge başlığı', 160);
-  const bodyTemplate = checkStr(obj.bodyTemplate, 'Belge metni', 1500);
-  const signerName = checkStr(obj.signerName, 'İmza adı', 160);
-  const signerTitle = checkStr(obj.signerTitle, 'İmza unvanı', 160, false);
-  const accentColor = checkStr(obj.accentColor, 'Vurgu rengi', 7);
+  const title = assertValidText(obj.title, 'Belge başlığı', 160);
+  const bodyTemplate = assertValidText(obj.bodyTemplate, 'Belge metni', 1500);
+  const signerName = assertValidText(obj.signerName, 'İmza adı', 160);
+  const signerTitle = assertValidText(obj.signerTitle, 'İmza unvanı', 160, false);
+  const accentColor = assertValidText(obj.accentColor, 'Vurgu rengi', 7);
 
   if (!HEX_COLOR_RE.test(accentColor)) {
     throw new AppError('VALIDATION_ERROR', 'Vurgu rengi #rrggbb biçiminde olmalıdır.');
@@ -151,117 +153,131 @@ export type EligibilityCandidate = {
   gameTitle: string;
   resultSnapshotId: string | null;
   eligible: boolean;
+  eligibilityStatus: 'eligible' | 'no_attendance' | 'ineligible';
+  requiresIndividualApproval: boolean;
   reason: string;
   alreadyIssuedNumber: string | null;
 };
 
+export type MismatchedAwardCertificate = {
+  id: string;
+  certificateNumber: string;
+  userId: string;
+  recipientName: string;
+  awardKey: string;
+  awardLabel: string;
+  gameTitle: string;
+  issuedSnapshotNumber: number | null;
+  currentSnapshotNumber: number | null;
+  reason: string;
+};
+
 async function computeEligibility(client: PoolClient, eventId: string): Promise<{
   threshold: number;
+  realizedTrainingsCount: number;
   candidates: EligibilityCandidate[];
 }> {
-  const [
-    thresholdRes,
-    existingValidRes,
-    participantRes,
-    attendanceRes,
-    staffRes,
-    juryRes,
-    snapshotRes,
-  ] = await Promise.all([
-    client.query<{ threshold: number }>(
-      'SELECT attendance_threshold::float AS threshold FROM event_training_settings WHERE event_id = $1::bigint',
-      [eventId],
-    ),
-    client.query<{
-      userId: string;
-      certificateType: CertificateType;
-      awardKey: string;
-      certificateNumber: string;
-    }>(
-      `SELECT user_id AS "userId",
-              certificate_type AS "certificateType",
-              award_key AS "awardKey",
-              certificate_number AS "certificateNumber"
-       FROM event_certificates
-       WHERE event_id = $1::bigint AND status = 'valid'`,
-      [eventId],
-    ),
-    client.query<{ userId: string; name: string }>(
-      `SELECT em.user_id AS "userId",
-              COALESCE(NULLIF(up.display_name, ''), u.name) AS name
-       FROM event_memberships em
-       JOIN "user" u ON u.id = em.user_id
-       LEFT JOIN user_profiles up ON up.user_id = u.id
-       WHERE em.event_id = $1::bigint AND em.role_code = 'participant' AND em.status = 'active'
-       ORDER BY name, em.user_id`,
-      [eventId],
-    ),
-    client.query<{ userId: string; trainingStatus: string; status: string | null }>(
-      `SELECT em.user_id AS "userId",
-              ts.status AS "trainingStatus",
-              ta.status AS status
-       FROM event_memberships em
-       JOIN training_sessions ts ON ts.event_id = em.event_id
-       LEFT JOIN training_attendance ta ON ta.training_id = ts.id AND ta.user_id = em.user_id
-       WHERE em.event_id = $1::bigint AND em.role_code = 'participant' AND em.status = 'active'`,
-      [eventId],
-    ),
-    client.query<{ userId: string; name: string; roleCode: 'instructor' | 'assistant'; realizedCount: number }>(
-      `SELECT em.user_id AS "userId",
-              COALESCE(NULLIF(up.display_name, ''), u.name) AS name,
-              em.role_code AS "roleCode",
-              count(ts.id) FILTER (WHERE ts.status <> 'cancelled' AND ts.starts_at <= clock_timestamp())::int AS "realizedCount"
-       FROM event_memberships em
-       JOIN "user" u ON u.id = em.user_id
-       LEFT JOIN user_profiles up ON up.user_id = u.id
-       LEFT JOIN training_staff st
-         ON st.event_id = em.event_id AND st.user_id = em.user_id AND st.role_code = em.role_code
-       LEFT JOIN training_sessions ts ON ts.event_id = st.event_id AND ts.id = st.training_id
-       WHERE em.event_id = $1::bigint
-         AND em.role_code IN ('instructor', 'assistant')
-         AND em.status = 'active'
-       GROUP BY em.user_id, up.display_name, u.name, em.role_code
-       ORDER BY em.role_code, name`,
-      [eventId],
-    ),
-    client.query<{ userId: string; name: string; submittedCount: number }>(
-      `SELECT em.user_id AS "userId",
-              COALESCE(NULLIF(up.display_name, ''), u.name) AS name,
-              count(ev.id) FILTER (WHERE ev.status = 'submitted')::int AS "submittedCount"
-       FROM event_memberships em
-       JOIN "user" u ON u.id = em.user_id
-       LEFT JOIN user_profiles up ON up.user_id = u.id
-       LEFT JOIN event_jury_evaluations ev
-         ON ev.event_id = em.event_id AND ev.jury_user_id = em.user_id
-       WHERE em.event_id = $1::bigint AND em.role_code = 'jury' AND em.status = 'active'
-       GROUP BY em.user_id, up.display_name, u.name
-       ORDER BY name`,
-      [eventId],
-    ),
-    client.query<{
-      id: string;
-      results: SnapshotGameResult[];
-      awards: SnapshotAward[];
-    }>(
-      `SELECT id::text AS id, results, awards
-       FROM event_result_snapshots
-       WHERE event_id = $1::bigint
-         AND status = 'published'
-         AND publish_at IS NOT NULL
-         AND publish_at <= clock_timestamp()
-       ORDER BY snapshot_number DESC
-       LIMIT 1`,
-      [eventId],
-    ),
-  ]);
+  const thresholdRes = await client.query<{ threshold: number }>(
+    'SELECT attendance_threshold::float AS threshold FROM event_training_settings WHERE event_id = $1::bigint',
+    [eventId],
+  );
+  const realizedCountRes = await client.query<{ cnt: number }>(
+    `SELECT count(*)::int AS cnt
+     FROM training_sessions
+     WHERE event_id = $1::bigint
+       AND status <> 'cancelled'
+       AND starts_at <= clock_timestamp()`,
+    [eventId],
+  );
+  const existingValidRes = await client.query<{
+    userId: string;
+    certificateType: CertificateType;
+    awardKey: string;
+    certificateNumber: string;
+  }>(
+    `SELECT user_id AS "userId",
+            certificate_type AS "certificateType",
+            award_key AS "awardKey",
+            certificate_number AS "certificateNumber"
+     FROM event_certificates
+     WHERE event_id = $1::bigint AND status = 'valid'`,
+    [eventId],
+  );
+  const participantRes = await client.query<{ userId: string; name: string }>(
+    `SELECT em.user_id AS "userId",
+            COALESCE(NULLIF(up.display_name, ''), u.name) AS name
+     FROM event_memberships em
+     JOIN "user" u ON u.id = em.user_id
+     LEFT JOIN user_profiles up ON up.user_id = u.id
+     WHERE em.event_id = $1::bigint AND em.role_code = 'participant' AND em.status = 'active'
+     ORDER BY name, em.user_id`,
+    [eventId],
+  );
+  const attendanceRes = await client.query<{ userId: string; trainingStatus: string; status: string }>(
+    `SELECT ta.user_id AS "userId",
+            ts.status AS "trainingStatus",
+            ta.status AS status
+     FROM training_attendance ta
+     JOIN training_sessions ts ON ts.event_id = ta.event_id AND ts.id = ta.training_id
+     WHERE ta.event_id = $1::bigint`,
+    [eventId],
+  );
+  const staffRes = await client.query<{ userId: string; name: string; roleCode: 'instructor' | 'assistant'; realizedCount: number }>(
+    `SELECT em.user_id AS "userId",
+            COALESCE(NULLIF(up.display_name, ''), u.name) AS name,
+            em.role_code AS "roleCode",
+            count(ts.id) FILTER (WHERE ts.status <> 'cancelled' AND ts.starts_at <= clock_timestamp())::int AS "realizedCount"
+     FROM event_memberships em
+     JOIN "user" u ON u.id = em.user_id
+     LEFT JOIN user_profiles up ON up.user_id = u.id
+     LEFT JOIN training_staff st
+       ON st.event_id = em.event_id AND st.user_id = em.user_id AND st.role_code = em.role_code
+     LEFT JOIN training_sessions ts ON ts.event_id = st.event_id AND ts.id = st.training_id
+     WHERE em.event_id = $1::bigint
+       AND em.role_code IN ('instructor', 'assistant')
+       AND em.status = 'active'
+     GROUP BY em.user_id, up.display_name, u.name, em.role_code
+     ORDER BY em.role_code, name`,
+    [eventId],
+  );
+  const juryRes = await client.query<{ userId: string; name: string; submittedCount: number }>(
+    `SELECT em.user_id AS "userId",
+            COALESCE(NULLIF(up.display_name, ''), u.name) AS name,
+            count(ev.id) FILTER (WHERE ev.status = 'submitted')::int AS "submittedCount"
+     FROM event_memberships em
+     JOIN "user" u ON u.id = em.user_id
+     LEFT JOIN user_profiles up ON up.user_id = u.id
+     LEFT JOIN event_jury_evaluations ev
+       ON ev.event_id = em.event_id AND ev.jury_user_id = em.user_id
+     WHERE em.event_id = $1::bigint AND em.role_code = 'jury' AND em.status = 'active'
+     GROUP BY em.user_id, up.display_name, u.name
+     ORDER BY name`,
+    [eventId],
+  );
+  const snapshotRes = await client.query<{
+    id: string;
+    results: SnapshotGameResult[];
+    awards: SnapshotAward[];
+  }>(
+    `SELECT id::text AS id, results, awards
+     FROM event_result_snapshots
+     WHERE event_id = $1::bigint
+       AND status = 'published'
+       AND publish_at IS NOT NULL
+       AND publish_at <= clock_timestamp()
+     ORDER BY publish_at DESC, snapshot_number DESC
+     LIMIT 1`,
+    [eventId],
+  );
 
   const threshold = Number(thresholdRes.rows[0]?.threshold ?? 75);
+  const realizedTrainingsCount = realizedCountRes.rows[0]?.cnt ?? 0;
   const existingMap = new Map<string, string>();
   for (const row of existingValidRes.rows) {
     existingMap.set(`${row.userId}:${row.certificateType}:${row.awardKey}`, row.certificateNumber);
   }
 
-  const attendanceByUser = new Map<string, Array<{ trainingStatus: string; status: string | null }>>();
+  const attendanceByUser = new Map<string, Array<{ trainingStatus: string; status: string }>>();
   for (const row of attendanceRes.rows) {
     const list = attendanceByUser.get(row.userId) ?? [];
     list.push({ trainingStatus: row.trainingStatus, status: row.status });
@@ -272,14 +288,42 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
 
   // 1. Participants
   for (const participant of participantRes.rows) {
-    const rows = attendanceByUser.get(participant.userId) ?? [];
-    const eligibleRows = rows.filter(
-      (r) => r.trainingStatus !== 'cancelled' && r.status !== null && r.status !== 'excused',
+    const rows = (attendanceByUser.get(participant.userId) ?? []).filter(
+      (r) => r.trainingStatus !== 'cancelled',
     );
-    const denominator = eligibleRows.length;
-    const attended = eligibleRows.filter((r) => r.status === 'present' || r.status === 'late').length;
-    const below = isBelowAttendanceThreshold(attended, denominator, threshold);
-    const rate = denominator > 0 ? Math.round((attended / denominator) * 10000) / 100 : null;
+    const excusedRows = rows.filter((r) => r.status === 'excused');
+    const eligibleRows = rows.filter((r) => r.status !== 'excused');
+
+    let eligible = false;
+    let eligibilityStatus: 'eligible' | 'no_attendance' | 'ineligible' = 'ineligible';
+    let requiresIndividualApproval = false;
+    let reason = '';
+
+    if (realizedTrainingsCount === 0) {
+      eligible = true;
+      eligibilityStatus = 'eligible';
+      reason = 'Gerçekleşmiş eğitim bulunmadığından eşik sağlandı';
+    } else if (eligibleRows.length === 0 && excusedRows.length === 0) {
+      eligible = false;
+      eligibilityStatus = 'no_attendance';
+      requiresIndividualApproval = true;
+      reason = 'Yoklama kaydı yok (toplu üretime girmez; organizatör tek tek onaylayarak verebilir)';
+    } else if (eligibleRows.length === 0 && excusedRows.length > 0) {
+      eligible = true;
+      eligibilityStatus = 'eligible';
+      reason = 'Mazeretli kayıt nedeniyle devam koşulu sağlandı';
+    } else {
+      const denominator = eligibleRows.length;
+      const attended = eligibleRows.filter((r) => r.status === 'present' || r.status === 'late').length;
+      const below = isBelowAttendanceThreshold(attended, denominator, threshold);
+      const rate = Math.round((attended / denominator) * 10000) / 100;
+      eligible = !below;
+      eligibilityStatus = below ? 'ineligible' : 'eligible';
+      reason = below
+        ? `Devam oranı yetersiz (%${rate} < %${threshold})`
+        : `Devam koşulu sağlandı (${attended}/${denominator}, %${rate})`;
+    }
+
     candidates.push({
       userId: participant.userId,
       recipientName: participant.name,
@@ -288,14 +332,10 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
       awardLabel: '',
       gameTitle: '',
       resultSnapshotId: null,
-      eligible: rows.length === 0 ? false : !below,
-      reason: rows.length === 0
-        ? 'Yoklama kaydı yok'
-        : below
-        ? `Devam oranı yetersiz (%${rate ?? 0} < %${threshold})`
-        : denominator > 0
-          ? `Devam koşulu sağlandı (${attended}/${denominator}, %${rate})`
-          : 'Yoklama kaydı yok',
+      eligible,
+      eligibilityStatus,
+      requiresIndividualApproval,
+      reason,
       alreadyIssuedNumber: existingMap.get(`${participant.userId}:participant:`) ?? null,
     });
   }
@@ -312,6 +352,8 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
       gameTitle: '',
       resultSnapshotId: null,
       eligible,
+      eligibilityStatus: eligible ? 'eligible' : 'ineligible',
+      requiresIndividualApproval: false,
       reason: eligible
         ? `${staff.realizedCount} gerçekleşmiş eğitimde görev aldı`
         : 'Gerçekleşmiş eğitim görevi bulunmuyor',
@@ -331,6 +373,8 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
       gameTitle: '',
       resultSnapshotId: null,
       eligible,
+      eligibilityStatus: eligible ? 'eligible' : 'ineligible',
+      requiresIndividualApproval: false,
       reason: eligible
         ? `${jury.submittedCount} değerlendirme onayladı`
         : 'Onaylanmış değerlendirmesi bulunmuyor',
@@ -378,6 +422,8 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
           gameTitle: award.gameTitle,
           resultSnapshotId: snapshot.id,
           eligible: true,
+          eligibilityStatus: 'eligible',
+          requiresIndividualApproval: false,
           reason: `Yayımlanmış sonuç ödülü: ${award.categoryLabel} (${award.gameTitle})`,
           alreadyIssuedNumber: existingMap.get(`${member.userId}:award:${award.categoryKey}`) ?? null,
         });
@@ -385,79 +431,199 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
     }
   }
 
-  return { threshold, candidates };
+  return { threshold, realizedTrainingsCount, candidates };
+}
+
+async function computeMismatchedAwardCertificates(
+  client: PoolClient,
+  eventId: string,
+): Promise<MismatchedAwardCertificate[]> {
+  const validAwardCertsRes = await client.query<{
+    id: string;
+    certificateNumber: string;
+    userId: string;
+    recipientName: string;
+    awardKey: string;
+    awardLabel: string;
+    gameTitle: string;
+    resultSnapshotId: string | null;
+    issuedSnapshotNumber: number | null;
+  }>(
+    `SELECT c.id::text AS id,
+            c.certificate_number AS "certificateNumber",
+            c.user_id AS "userId",
+            c.recipient_name AS "recipientName",
+            c.award_key AS "awardKey",
+            c.award_label AS "awardLabel",
+            c.game_title AS "gameTitle",
+            c.result_snapshot_id::text AS "resultSnapshotId",
+            s.snapshot_number AS "issuedSnapshotNumber"
+     FROM event_certificates c
+     LEFT JOIN event_result_snapshots s
+       ON s.event_id = c.event_id AND s.id = c.result_snapshot_id
+     WHERE c.event_id = $1::bigint
+       AND c.certificate_type = 'award'
+       AND c.status = 'valid'
+     ORDER BY c.id DESC`,
+    [eventId],
+  );
+  if (validAwardCertsRes.rows.length === 0) return [];
+
+  const currentSnapRes = await client.query<{
+    id: string;
+    snapshotNumber: number;
+    results: SnapshotGameResult[];
+    awards: SnapshotAward[];
+  }>(
+    `SELECT id::text AS id, snapshot_number AS "snapshotNumber", results, awards
+     FROM event_result_snapshots
+     WHERE event_id = $1::bigint
+       AND status = 'published'
+       AND publish_at IS NOT NULL
+       AND publish_at <= clock_timestamp()
+     ORDER BY publish_at DESC, snapshot_number DESC
+     LIMIT 1`,
+    [eventId],
+  );
+  const currentSnap = currentSnapRes.rows[0] ?? null;
+
+  if (!currentSnap) {
+    return validAwardCertsRes.rows.map((cert) => ({
+      id: cert.id,
+      certificateNumber: cert.certificateNumber,
+      userId: cert.userId,
+      recipientName: cert.recipientName,
+      awardKey: cert.awardKey,
+      awardLabel: cert.awardLabel,
+      gameTitle: cert.gameTitle,
+      issuedSnapshotNumber: cert.issuedSnapshotNumber,
+      currentSnapshotNumber: null,
+      reason: 'Güncel yayımlanmış sonuç kaydı bulunmuyor.',
+    }));
+  }
+
+  const currentTeamIds = [
+    ...new Set(currentSnap.results.map((r) => r.teamId).filter((id): id is string => Boolean(id))),
+  ];
+  const memberSetByTeam = new Map<string, Set<string>>();
+  if (currentTeamIds.length > 0) {
+    const membersRes = await client.query<{ teamId: string; userId: string }>(
+      `SELECT team_id::text AS "teamId", user_id AS "userId"
+       FROM event_team_memberships
+       WHERE event_id = $1::bigint
+         AND team_id = ANY($2::bigint[])
+         AND active`,
+      [eventId, currentTeamIds],
+    );
+    for (const row of membersRes.rows) {
+      const set = memberSetByTeam.get(row.teamId) ?? new Set<string>();
+      set.add(row.userId);
+      memberSetByTeam.set(row.teamId, set);
+    }
+  }
+
+  const mismatched: MismatchedAwardCertificate[] = [];
+  for (const cert of validAwardCertsRes.rows) {
+    if (cert.resultSnapshotId === currentSnap.id) continue;
+
+    const matchingCurrentAward = currentSnap.awards.some((award) => {
+      if (award.categoryKey !== cert.awardKey) return false;
+      if (award.categoryLabel !== cert.awardLabel) return false;
+      if (award.gameTitle !== cert.gameTitle) return false;
+      const resultGame = currentSnap.results.find((r) => r.gameId === award.gameId);
+      if (!resultGame?.teamId) return false;
+      return memberSetByTeam.get(resultGame.teamId)?.has(cert.userId) ?? false;
+    });
+
+    if (!matchingCurrentAward) {
+      mismatched.push({
+        id: cert.id,
+        certificateNumber: cert.certificateNumber,
+        userId: cert.userId,
+        recipientName: cert.recipientName,
+        awardKey: cert.awardKey,
+        awardLabel: cert.awardLabel,
+        gameTitle: cert.gameTitle,
+        issuedSnapshotNumber: cert.issuedSnapshotNumber,
+        currentSnapshotNumber: currentSnap.snapshotNumber,
+        reason: `Güncel sonuç (#${currentSnap.snapshotNumber}) ile uyuşmuyor (belge kayıt #${cert.issuedSnapshotNumber ?? '?'})`,
+      });
+    }
+  }
+  return mismatched;
 }
 
 export async function getOrganizerCertificatesOverview(principal: AuthenticatedPrincipal, slug: string) {
   const event = await requireOrganizerForEvent(principal, slug);
   const client = await getDatabasePool().connect();
   try {
-    const [template, eligibility, issuedRes, historyRes] = await Promise.all([
-      getTemplate(client, event.id),
-      computeEligibility(client, event.id),
-      client.query<{
-        id: string;
-        certificateNumber: string;
-        userId: string;
-        recipientName: string;
-        certificateType: CertificateType;
-        awardKey: string;
-        awardLabel: string;
-        gameTitle: string;
-        status: 'valid' | 'revoked';
-        issuedAt: string;
-        revokedAt: string | null;
-        revokeReason: string;
-      }>(
-        `SELECT id::text AS id,
-                certificate_number AS "certificateNumber",
-                user_id AS "userId",
-                recipient_name AS "recipientName",
-                certificate_type AS "certificateType",
-                award_key AS "awardKey",
-                award_label AS "awardLabel",
-                game_title AS "gameTitle",
-                status,
-                issued_at::text AS "issuedAt",
-                revoked_at::text AS "revokedAt",
-                revoke_reason AS "revokeReason"
-         FROM event_certificates
-         WHERE event_id = $1::bigint
-         ORDER BY id DESC`,
-        [event.id],
-      ),
-      client.query<{
-        id: string;
-        certificateId: string;
-        certificateNumber: string;
-        action: string;
-        actorName: string;
-        reason: string;
-        createdAt: string;
-      }>(
-        `SELECT h.id::text AS id,
-                h.certificate_id::text AS "certificateId",
-                c.certificate_number AS "certificateNumber",
-                h.action,
-                COALESCE(NULLIF(up.display_name, ''), u.name) AS "actorName",
-                h.reason,
-                h.created_at::text AS "createdAt"
-         FROM event_certificate_history h
-         JOIN event_certificates c ON c.event_id = h.event_id AND c.id = h.certificate_id
-         JOIN "user" u ON u.id = h.actor_user_id
-         LEFT JOIN user_profiles up ON up.user_id = u.id
-         WHERE h.event_id = $1::bigint
-         ORDER BY h.id DESC
-         LIMIT 200`,
-        [event.id],
-      ),
-    ]);
+    const template = await getTemplate(client, event.id);
+    const eligibility = await computeEligibility(client, event.id);
+    const mismatchedAwardCertificates = await computeMismatchedAwardCertificates(client, event.id);
+    const issuedRes = await client.query<{
+      id: string;
+      certificateNumber: string;
+      userId: string;
+      recipientName: string;
+      certificateType: CertificateType;
+      awardKey: string;
+      awardLabel: string;
+      gameTitle: string;
+      status: 'valid' | 'revoked';
+      issuedAt: string;
+      revokedAt: string | null;
+      revokeReason: string;
+    }>(
+      `SELECT id::text AS id,
+              certificate_number AS "certificateNumber",
+              user_id AS "userId",
+              recipient_name AS "recipientName",
+              certificate_type AS "certificateType",
+              award_key AS "awardKey",
+              award_label AS "awardLabel",
+              game_title AS "gameTitle",
+              status,
+              issued_at::text AS "issuedAt",
+              revoked_at::text AS "revokedAt",
+              revoke_reason AS "revokeReason"
+       FROM event_certificates
+       WHERE event_id = $1::bigint
+       ORDER BY id DESC`,
+      [event.id],
+    );
+    const historyRes = await client.query<{
+      id: string;
+      certificateId: string;
+      certificateNumber: string;
+      action: string;
+      actorName: string;
+      reason: string;
+      createdAt: string;
+    }>(
+      `SELECT h.id::text AS id,
+              h.certificate_id::text AS "certificateId",
+              c.certificate_number AS "certificateNumber",
+              h.action,
+              COALESCE(NULLIF(up.display_name, ''), u.name) AS "actorName",
+              h.reason,
+              h.created_at::text AS "createdAt"
+       FROM event_certificate_history h
+       JOIN event_certificates c ON c.event_id = h.event_id AND c.id = h.certificate_id
+       JOIN "user" u ON u.id = h.actor_user_id
+       LEFT JOIN user_profiles up ON up.user_id = u.id
+       WHERE h.event_id = $1::bigint
+       ORDER BY h.id DESC
+       LIMIT 200`,
+      [event.id],
+    );
 
     return {
       event,
       template,
       attendanceThreshold: eligibility.threshold,
+      realizedTrainingsCount: eligibility.realizedTrainingsCount,
       candidates: eligibility.candidates,
+      mismatchedAwardCertificates,
       issued: issuedRes.rows,
       history: historyRes.rows,
     };
@@ -523,6 +689,7 @@ export async function issueCertificates(
     const { candidates } = await computeEligibility(client, event.id);
 
     let targets: EligibilityCandidate[];
+    let singleNoAttendanceApproved = false;
     if (mode === 'batch') {
       const filterType = typeof obj.certificateType === 'string' && CERTIFICATE_TYPES.includes(obj.certificateType as CertificateType)
         ? (obj.certificateType as CertificateType)
@@ -531,10 +698,10 @@ export async function issueCertificates(
         (c) => c.eligible && !c.alreadyIssuedNumber && (!filterType || c.certificateType === filterType),
       );
     } else {
-      const userId = typeof obj.userId === 'string' ? obj.userId.trim() : '';
+      const userId = assertValidText(obj.userId, 'Kullanıcı kimliği', 128, true);
       const certType = obj.certificateType as CertificateType;
-      const awardKey = certType === 'award' ? String(obj.awardKey ?? '').trim() : '';
-      if (!userId || !CERTIFICATE_TYPES.includes(certType)) {
+      const awardKey = certType === 'award' ? assertValidText(obj.awardKey, 'Ödül anahtarı', 160, false) : '';
+      if (!CERTIFICATE_TYPES.includes(certType)) {
         throw new AppError('VALIDATION_ERROR', 'Kullanıcı veya belge türü geçersiz.');
       }
       const match = candidates.find(
@@ -544,7 +711,13 @@ export async function issueCertificates(
         throw new AppError('NOT_FOUND', 'Bu kişi seçilen belge türü için aday listesinde bulunamadı.');
       }
       if (!match.eligible) {
-        throw new AppError('CONFLICT', `Belge üretilemez: ${match.reason}`);
+        if (match.eligibilityStatus === 'no_attendance' && obj.confirmNoAttendance === true) {
+          singleNoAttendanceApproved = true;
+        } else if (match.eligibilityStatus === 'no_attendance') {
+          throw new AppError('CONFLICT', 'Yoklama kaydı olmayan katılımcı için tek tek onay gereklidir.');
+        } else {
+          throw new AppError('CONFLICT', `Belge üretilemez: ${match.reason}`);
+        }
       }
       if (match.alreadyIssuedNumber) {
         throw new AppError('CONFLICT', 'Bu kişi için bu türde geçerli bir belge zaten mevcut.');
@@ -590,7 +763,16 @@ export async function issueCertificates(
       await client.query(
         `INSERT INTO event_certificate_history(event_id, certificate_id, action, actor_user_id, reason)
          VALUES ($1::bigint, $2::bigint, 'issued', $3, $4)`,
-        [event.id, inserted.id, principal.userId, mode === 'batch' ? 'Toplu üretim' : 'Tekil üretim'],
+        [
+          event.id,
+          inserted.id,
+          principal.userId,
+          mode === 'batch'
+            ? 'Toplu üretim'
+            : singleNoAttendanceApproved
+              ? 'Tekil üretim (yoklama kaydı yok onayıyla)'
+              : 'Tekil üretim',
+        ],
       );
       created.push({
         id: inserted.id,
@@ -618,10 +800,7 @@ export async function revokeCertificate(
     ? obj.certificateId
     : null;
   if (!certId) throw new AppError('VALIDATION_ERROR', 'Belge kimliği geçersiz.');
-  const reason = typeof obj.reason === 'string' ? obj.reason.trim() : '';
-  if (!reason || reason.length > 1000) {
-    throw new AppError('VALIDATION_ERROR', 'İptal gerekçesi gereklidir (1–1000 karakter).');
-  }
+  const reason = assertValidText(obj.reason, 'İptal gerekçesi', 1000, true);
 
   return withEventTx(event.id, async (client) => {
     const res = await client.query<{ status: string }>(
@@ -648,8 +827,62 @@ export async function revokeCertificate(
   });
 }
 
+export async function bulkRevokeMismatchedAwardCertificates(
+  principal: AuthenticatedPrincipal,
+  slug: string,
+  body: unknown,
+) {
+  const event = await requireOrganizerForEvent(principal, slug);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new AppError('VALIDATION_ERROR', 'İstek gövdesi geçersiz.');
+  }
+  const obj = body as Record<string, unknown>;
+  const reason = assertValidText(obj.reason, 'İptal gerekçesi', 1000, true);
+  let requestedIds: Set<string> | null = null;
+  if (obj.certificateIds !== undefined) {
+    if (!Array.isArray(obj.certificateIds)) {
+      throw new AppError('VALIDATION_ERROR', 'Belge kimliği listesi geçersiz.');
+    }
+    requestedIds = new Set<string>();
+    for (const rawId of obj.certificateIds) {
+      if (typeof rawId !== 'string' || !POSITIVE_BIGINT_RE.test(rawId)) {
+        throw new AppError('VALIDATION_ERROR', 'Belge kimliği geçersiz.');
+      }
+      requestedIds.add(rawId);
+    }
+  }
+
+  return withEventTx(event.id, async (client) => {
+    const mismatched = await computeMismatchedAwardCertificates(client, event.id);
+    const targets = requestedIds
+      ? mismatched.filter((m) => requestedIds!.has(m.id))
+      : mismatched;
+
+    const revokedNumbers: string[] = [];
+    for (const target of targets) {
+      const updated = await client.query<{ certificateNumber: string }>(
+        `UPDATE event_certificates
+         SET status = 'revoked', revoked_by = $3, revoked_at = clock_timestamp(), revoke_reason = $4
+         WHERE event_id = $1::bigint AND id = $2::bigint AND status = 'valid'
+         RETURNING certificate_number AS "certificateNumber"`,
+        [event.id, target.id, principal.userId, reason],
+      );
+      if (updated.rows[0]) {
+        await client.query(
+          `INSERT INTO event_certificate_history(event_id, certificate_id, action, actor_user_id, reason)
+           VALUES ($1::bigint, $2::bigint, 'revoked', $3, $4)`,
+          [event.id, target.id, principal.userId, reason],
+        );
+        revokedNumbers.push(updated.rows[0].certificateNumber);
+      }
+    }
+
+    return { revokedCount: revokedNumbers.length, revokedNumbers };
+  });
+}
+
 export async function listMyCertificatesForEvent(principal: AuthenticatedPrincipal, slug: string) {
-  const event = await findEventBySlugForAuth(slug.trim());
+  const event = await findVisibleEventBySlugForPrincipal(slug.trim(), principal);
   if (!event) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
   const res = await getDatabasePool().query<{
     certificateNumber: string;

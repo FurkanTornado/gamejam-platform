@@ -3,6 +3,7 @@ import { getDatabasePool } from '@/lib/db/pool';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { createGamePreviewToken } from '@/lib/games/game-access';
 import { findActiveTeamForUser, hasActiveRole } from '@/lib/teams/team-repository';
 import { computeRankedScores, rationalToFixed, decimalToRational, scaleDecimalToHundredths } from './jury-math';
@@ -26,6 +27,7 @@ import {
   listPinnedGamesForEvent,
   listResultSnapshots,
   lockEvent,
+  reconcileElapsedPublishedSnapshots,
   upsertRubric,
 } from './jury-repository';
 import {
@@ -100,7 +102,7 @@ function parseFiniteNumber(value: unknown, label: string): number {
 
 export function parseIstanbulTimestampInput(value: unknown, label: string): string | null {
   if (value === undefined || value === null || value === '') return null;
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || value.includes('\0') || INVALID_UNICODE.test(value)) {
     throw new AppError('VALIDATION_ERROR', `${label} geçersiz.`);
   }
   const trimmed = value.trim();
@@ -258,13 +260,11 @@ async function withEventTx<T>(eventId: string, work: (client: PoolClient) => Pro
 }
 
 async function computeMissingMatrix(client: PoolClient, eventId: string) {
-  const [pinnedGames, juryMembers, assignments, exclusions, evaluations] = await Promise.all([
-    listPinnedGamesForEvent(client, eventId),
-    listJuryMembers(client, eventId),
-    listAssignments(client, eventId),
-    listExclusions(client, eventId),
-    listEvaluationsForEvent(client, eventId),
-  ]);
+  const pinnedGames = await listPinnedGamesForEvent(client, eventId);
+  const juryMembers = await listJuryMembers(client, eventId);
+  const assignments = await listAssignments(client, eventId);
+  const exclusions = await listExclusions(client, eventId);
+  const evaluations = await listEvaluationsForEvent(client, eventId);
 
   const activeAssignments = assignments.filter((a) => a.active);
   const activeExclusionSet = new Set(
@@ -343,11 +343,9 @@ export async function getOrganizerJuryOverview(principal: AuthenticatedPrincipal
   const event = await requireOrganizerForEvent(principal, slug);
   const client = await getDatabasePool().connect();
   try {
-    const [rubric, matrix, history] = await Promise.all([
-      getRubric(client, event.id),
-      computeMissingMatrix(client, event.id),
-      listEvaluationHistory(client, event.id),
-    ]);
+    const rubric = await getRubric(client, event.id);
+    const matrix = await computeMissingMatrix(client, event.id);
+    const history = await listEvaluationHistory(client, event.id);
     return {
       event,
       rubric,
@@ -562,31 +560,29 @@ export async function getJuryWorkspace(principal: AuthenticatedPrincipal, slug: 
   const event = await requireJuryForEvent(principal, slug);
   const client = await getDatabasePool().connect();
   try {
-    const [rubric, pinnedGames, assignments, exclusions, myEvaluations] = await Promise.all([
-      getRubric(client, event.id),
-      listPinnedGamesForEvent(client, event.id),
-      listAssignments(client, event.id),
-      listExclusions(client, event.id),
-      client.query<{
-        id: string;
-        gameId: string;
-        pinnedVersionId: string;
-        scores: Record<string, number>;
-        teamFeedback: string;
-        privateNote: string;
-        status: 'draft' | 'submitted';
-        revision: number;
-        submittedAt: string | null;
-        updatedAt: string;
-      }>(
-        `SELECT id::text AS id, game_id::text AS "gameId", pinned_version_id::text AS "pinnedVersionId",
-                scores, team_feedback AS "teamFeedback", private_note AS "privateNote",
-                status, revision, submitted_at::text AS "submittedAt", updated_at::text AS "updatedAt"
-         FROM event_jury_evaluations
-         WHERE event_id = $1::bigint AND jury_user_id = $2`,
-        [event.id, principal.userId],
-      ),
-    ]);
+    const rubric = await getRubric(client, event.id);
+    const pinnedGames = await listPinnedGamesForEvent(client, event.id);
+    const assignments = await listAssignments(client, event.id);
+    const exclusions = await listExclusions(client, event.id);
+    const myEvaluations = await client.query<{
+      id: string;
+      gameId: string;
+      pinnedVersionId: string;
+      scores: Record<string, number>;
+      teamFeedback: string;
+      privateNote: string;
+      status: 'draft' | 'submitted';
+      revision: number;
+      submittedAt: string | null;
+      updatedAt: string;
+    }>(
+      `SELECT id::text AS id, game_id::text AS "gameId", pinned_version_id::text AS "pinnedVersionId",
+              scores, team_feedback AS "teamFeedback", private_note AS "privateNote",
+              status, revision, submitted_at::text AS "submittedAt", updated_at::text AS "updatedAt"
+       FROM event_jury_evaluations
+       WHERE event_id = $1::bigint AND jury_user_id = $2`,
+      [event.id, principal.userId],
+    );
 
     const myActiveAssignments = assignments.filter((a) => a.active && a.juryUserId === principal.userId);
     const hasAll = myActiveAssignments.some((a) => a.scope === 'all');
@@ -1043,13 +1039,11 @@ export async function getOrganizerResultsOverview(principal: AuthenticatedPrinci
   const event = await requireOrganizerForEvent(principal, slug);
   const client = await getDatabasePool().connect();
   try {
-    const [rubric, matrix, awardDefinitions, snapshots, voteCounts] = await Promise.all([
-      getRubric(client, event.id),
-      computeMissingMatrix(client, event.id),
-      listAwardDefinitions(client, event.id),
-      listResultSnapshots(client, event.id),
-      getPublishedVoteCounts(client, event.id),
-    ]);
+    const rubric = await getRubric(client, event.id);
+    const matrix = await computeMissingMatrix(client, event.id);
+    const awardDefinitions = await listAwardDefinitions(client, event.id);
+    const snapshots = await listResultSnapshots(client, event.id);
+    const voteCounts = await getPublishedVoteCounts(client, event.id);
 
     let previewRanked: SnapshotGameResult[] = [];
     if (rubric && rubric.criteria.length > 0) {
@@ -1167,6 +1161,12 @@ export async function deleteAwardDefinition(
 export async function finalizeEventResults(principal: AuthenticatedPrincipal, slug: string) {
   const event = await requireOrganizerForEvent(principal, slug);
   return withEventTx(event.id, async (client) => {
+    const voting = await client.query<{ active: boolean }>(
+      `SELECT (ends_at IS NOT NULL AND ends_at > clock_timestamp()) AS active
+       FROM event_voting_settings WHERE event_id = $1::bigint`, [event.id]);
+    if (voting.rows[0]?.active) {
+      throw new AppError('CONFLICT', 'Halk oylaması bitmeden sonuçlar kesinleştirilemez.');
+    }
     const active = await client.query<{ id: string }>(
       `SELECT id::text AS id FROM event_result_snapshots
        WHERE event_id = $1::bigint AND status IN ('finalized', 'published')`,
@@ -1213,6 +1213,7 @@ export async function revokeEventResults(
   const reason = parseText(obj.reason, 1000, 'Geri alma gerekçesi', true);
 
   return withEventTx(event.id, async (client) => {
+    await reconcileElapsedPublishedSnapshots(client, event.id);
     const snapRes = await client.query<{
       status: string;
       visible: boolean;
@@ -1254,6 +1255,7 @@ export async function publishEventResults(
   const publishAtIso = parseIstanbulTimestampInput(obj.publishAt, 'Yayın zamanı');
 
   return withEventTx(event.id, async (client) => {
+    await reconcileElapsedPublishedSnapshots(client, event.id);
     const snapRes = await client.query<{
       id: string;
       status: string;
@@ -1270,6 +1272,25 @@ export async function publishEventResults(
     if (!snap) throw new AppError('NOT_FOUND', 'Sonuç kaydı bulunamadı.');
     if (snap.status !== 'finalized') {
       throw new AppError('CONFLICT', 'Yalnız yayımlanmamış kesinleşmiş sonuç kaydı yayımlanabilir.');
+    }
+
+    const timeCheck = await client.query<{ isImmediate: boolean; effectivePublishAt: string }>(
+      `SELECT (COALESCE($1::timestamptz, clock_timestamp()) <= clock_timestamp()) AS "isImmediate",
+              COALESCE($1::timestamptz, clock_timestamp())::text AS "effectivePublishAt"`,
+      [publishAtIso],
+    );
+    const isImmediate = timeCheck.rows[0].isImmediate;
+
+    if (isImmediate) {
+      // Atomically supersede any currently visible published snapshot in the same transaction
+      await client.query(
+        `UPDATE event_result_snapshots
+         SET status = 'superseded'
+         WHERE event_id = $1::bigint
+           AND status = 'published'
+           AND id <> $2::bigint`,
+        [event.id, snapshotId],
+      );
     }
 
     const updated = await client.query<{ publishAt: string; isNowVisible: boolean }>(
@@ -1314,16 +1335,35 @@ export async function correctEventResults(
   const obj = parseObject(body);
   const reason = parseText(obj.reason, 1000, 'Düzeltme gerekçesi', true);
   const publishImmediately = obj.publishImmediately !== false;
+  const publishAtIso = publishImmediately ? parseIstanbulTimestampInput(obj.publishAt, 'Yayın zamanı') : null;
 
   return withEventTx(event.id, async (client) => {
-    const oldRes = await client.query<{ status: string }>(
-      'SELECT status FROM event_result_snapshots WHERE event_id = $1::bigint AND id = $2::bigint FOR UPDATE',
+    await reconcileElapsedPublishedSnapshots(client, event.id);
+    const oldRes = await client.query<{ status: string; isVisible: boolean }>(
+      `SELECT status,
+              (status = 'published' AND publish_at IS NOT NULL AND publish_at <= clock_timestamp()) AS "isVisible"
+       FROM event_result_snapshots
+       WHERE event_id = $1::bigint AND id = $2::bigint
+       FOR UPDATE`,
       [event.id, snapshotId],
     );
     const old = oldRes.rows[0];
     if (!old) throw new AppError('NOT_FOUND', 'Eski sonuç kaydı bulunamadı.');
-    if (old.status !== 'published') {
-      throw new AppError('CONFLICT', 'Yalnız yayımlanmış sonuç kaydı düzeltilebilir.');
+    if (old.status !== 'published' || !old.isVisible) {
+      throw new AppError('CONFLICT', 'Yalnız yayımlanmış görünür sonuç kaydı düzeltilebilir.');
+    }
+
+    const pendingRes = await client.query<{ exists: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM event_result_snapshots
+         WHERE event_id = $1::bigint
+           AND id <> $2::bigint
+           AND (status = 'finalized' OR (status = 'published' AND publish_at > clock_timestamp()))
+       ) AS exists`,
+      [event.id, snapshotId],
+    );
+    if (pendingRes.rows[0]?.exists) {
+      throw new AppError('CONFLICT', 'Bu etkinlikte zaten bekleyen bir düzeltme kaydı bulunuyor.');
     }
 
     const payload = await buildComputedResultsPayload(client, event.id);
@@ -1331,7 +1371,25 @@ export async function correctEventResults(
       'SELECT COALESCE(MAX(snapshot_number), 0)::int + 1 AS "nextNum" FROM event_result_snapshots WHERE event_id = $1::bigint',
       [event.id],
     );
-    const inserted = await client.query<{ id: string; snapshotNumber: number }>(
+
+    let effectiveIsImmediate = false;
+    if (publishImmediately) {
+      const timeCheck = await client.query<{ isImmediate: boolean }>(
+        `SELECT (COALESCE($1::timestamptz, clock_timestamp()) <= clock_timestamp()) AS "isImmediate"`,
+        [publishAtIso],
+      );
+      effectiveIsImmediate = timeCheck.rows[0].isImmediate;
+      if (effectiveIsImmediate) {
+        // Atomically supersede old published snapshot in the same transaction
+        await client.query(
+          `UPDATE event_result_snapshots SET status = 'superseded'
+           WHERE event_id = $1::bigint AND status = 'published'`,
+          [event.id],
+        );
+      }
+    }
+
+    const inserted = await client.query<{ id: string; snapshotNumber: number; isNowVisible: boolean }>(
       `INSERT INTO event_result_snapshots(
          event_id, snapshot_number, status, results, awards,
          peoples_choice_summary, rubric_snapshot, finalized_by,
@@ -1339,11 +1397,12 @@ export async function correctEventResults(
          supersedes_id, correction_reason
        )
        VALUES ($1::bigint, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, $8,
-               CASE WHEN $3 = 'published' THEN clock_timestamp() ELSE NULL END,
+               CASE WHEN $3 = 'published' THEN COALESCE($11::timestamptz, clock_timestamp()) ELSE NULL END,
                CASE WHEN $3 = 'published' THEN $8 ELSE NULL END,
                CASE WHEN $3 = 'published' THEN clock_timestamp() ELSE NULL END,
                $9::bigint, $10)
-       RETURNING id::text AS id, snapshot_number AS "snapshotNumber"`,
+       RETURNING id::text AS id, snapshot_number AS "snapshotNumber",
+                 (status = 'published' AND publish_at <= clock_timestamp()) AS "isNowVisible"`,
       [
         event.id,
         nextNumRes.rows[0].nextNum,
@@ -1355,11 +1414,12 @@ export async function correctEventResults(
         principal.userId,
         snapshotId,
         reason,
+        publishAtIso,
       ],
     );
     const newId = inserted.rows[0].id;
     let queuedEmails = 0;
-    if (publishImmediately) {
+    if (inserted.rows[0].isNowVisible) {
       queuedEmails = await enqueueResultsPublishedEmails(
         client,
         event.id,
@@ -1379,7 +1439,7 @@ export async function correctEventResults(
 // ---------------------------------------------------------------------------
 
 export async function getPublicResultsForEvent(slug: string, principal: AuthenticatedPrincipal | null = null) {
-  const event = await findEventBySlugForAuth(slug.trim());
+  const event = await findVisibleEventBySlugForPrincipal(slug.trim(), principal);
   if (!event) return null;
 
   const client = await getDatabasePool().connect();
@@ -1439,14 +1499,13 @@ export async function getPublicResultsForEvent(slug: string, principal: Authenti
       event: { slug: event.slug, name: event.name, status: event.status },
       published: true as const,
       snapshot: {
-        id: snap.id,
         snapshotNumber: snap.snapshotNumber,
         publishAt: snap.publishAt,
         correctionReason: snap.correctionReason,
         isCorrection: Boolean(snap.supersedesId),
-        results: snap.results,
-        awards: snap.awards,
-        peoplesChoiceSummary: snap.peoplesChoiceSummary,
+        results: snap.results.map(({ gameId: _g, versionId: _v, teamId: _t, ...rest }) => rest),
+        awards: snap.awards.map(({ gameId: _g, ...rest }) => rest),
+        peoplesChoiceSummary: snap.peoplesChoiceSummary.map(({ gameId: _g, ...rest }) => rest),
         rubric: snap.rubricSnapshot.map((c) => ({
           key: c.key,
           name: c.name,
@@ -1501,7 +1560,7 @@ export async function getPublishedWinnerForGameSlug(gameSlug: string): Promise<P
        AND s.status = 'published'
        AND s.publish_at IS NOT NULL
        AND s.publish_at <= clock_timestamp()
-     ORDER BY s.snapshot_number DESC
+     ORDER BY s.publish_at DESC, s.snapshot_number DESC
      LIMIT 1`,
     [gameSlug],
   );

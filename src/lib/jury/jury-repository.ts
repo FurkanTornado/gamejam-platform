@@ -427,6 +427,37 @@ export async function getPublishedVoteCounts(client: DbClient, eventId: string):
   return result.rows;
 }
 
+export async function reconcileElapsedPublishedSnapshots(
+  client: DbClient,
+  eventId: string,
+): Promise<string | null> {
+  const winnerRes = await client.query<{ id: string }>(
+    `SELECT id::text AS id
+     FROM event_result_snapshots
+     WHERE event_id = $1::bigint
+       AND status = 'published'
+       AND publish_at IS NOT NULL
+       AND publish_at <= clock_timestamp()
+     ORDER BY publish_at DESC, snapshot_number DESC
+     LIMIT 1`,
+    [eventId],
+  );
+  const winnerId = winnerRes.rows[0]?.id ?? null;
+  if (!winnerId) return null;
+
+  await client.query(
+    `UPDATE event_result_snapshots
+     SET status = 'superseded'
+     WHERE event_id = $1::bigint
+       AND status = 'published'
+       AND publish_at IS NOT NULL
+       AND publish_at <= clock_timestamp()
+       AND id <> $2::bigint`,
+    [eventId, winnerId],
+  );
+  return winnerId;
+}
+
 export async function listResultSnapshots(client: DbClient, eventId: string) {
   const result = await client.query<{
     id: string;
@@ -446,9 +477,27 @@ export async function listResultSnapshots(client: DbClient, eventId: string) {
     supersedesId: string | null;
     correctionReason: string;
   }>(
-    `SELECT s.id::text AS id,
+    `WITH visible_winner AS (
+       SELECT id
+       FROM event_result_snapshots
+       WHERE event_id = $1::bigint
+         AND status = 'published'
+         AND publish_at IS NOT NULL
+         AND publish_at <= clock_timestamp()
+       ORDER BY publish_at DESC, snapshot_number DESC
+       LIMIT 1
+     )
+     SELECT s.id::text AS id,
             s.snapshot_number AS "snapshotNumber",
-            s.status,
+            CASE
+              WHEN s.status = 'published'
+                   AND s.publish_at IS NOT NULL
+                   AND s.publish_at <= clock_timestamp()
+                   AND vw.id IS NOT NULL
+                   AND s.id <> vw.id
+              THEN 'superseded'
+              ELSE s.status
+            END AS status,
             s.results,
             s.awards,
             s.peoples_choice_summary AS "peoplesChoiceSummary",
@@ -457,12 +506,13 @@ export async function listResultSnapshots(client: DbClient, eventId: string) {
             s.finalized_at::text AS "finalizedAt",
             s.publish_at::text AS "publishAt",
             s.published_at::text AS "publishedAt",
-            (s.status = 'published' AND s.publish_at IS NOT NULL AND s.publish_at <= clock_timestamp()) AS "isVisible",
+            (s.id = vw.id) AS "isVisible",
             s.revoked_at::text AS "revokedAt",
             s.revoke_reason AS "revokeReason",
             s.supersedes_id::text AS "supersedesId",
             s.correction_reason AS "correctionReason"
      FROM event_result_snapshots s
+     LEFT JOIN visible_winner vw ON true
      JOIN "user" fu ON fu.id = s.finalized_by
      LEFT JOIN user_profiles fp ON fp.user_id = fu.id
      WHERE s.event_id = $1::bigint
@@ -500,11 +550,47 @@ export async function getVisiblePublishedSnapshot(client: DbClient, eventId: str
        AND status = 'published'
        AND publish_at IS NOT NULL
        AND publish_at <= clock_timestamp()
-     ORDER BY snapshot_number DESC
+     ORDER BY publish_at DESC, snapshot_number DESC
      LIMIT 1`,
     [eventId],
   );
   return result.rows[0] ?? null;
+}
+
+export async function enqueueDueScheduledResultsEmails(
+  client: DbClient,
+  eventId?: string,
+): Promise<number> {
+  const dueEvents = await client.query<{ id: string; slug: string; name: string }>(
+    `SELECT e.id::text AS id, e.slug, e.name
+     FROM events e
+     JOIN event_result_snapshots s ON s.event_id = e.id
+     WHERE s.status = 'published'
+       AND s.publish_at IS NOT NULL
+       AND s.publish_at <= clock_timestamp()
+       AND ($1::bigint IS NULL OR e.id = $1::bigint)
+     GROUP BY e.id, e.slug, e.name
+     ORDER BY e.id ASC`,
+    [eventId ?? null],
+  );
+
+  let totalInserted = 0;
+  for (const event of dueEvents.rows) {
+    await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [event.id]);
+    await reconcileElapsedPublishedSnapshots(client, event.id);
+    const snap = await getVisiblePublishedSnapshot(client, event.id);
+    if (!snap) continue;
+    totalInserted += await enqueueResultsPublishedEmails(
+      client,
+      event.id,
+      event.slug,
+      event.name,
+      snap.id,
+      snap.results,
+      snap.awards,
+    );
+  }
+  return totalInserted;
 }
 
 export async function enqueueResultsPublishedEmails(

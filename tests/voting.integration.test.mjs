@@ -93,7 +93,7 @@ async function setupVotingEvent() {
     const v = await pool.query(
       `INSERT INTO event_game_versions(event_id, game_id, version_number, submitted_by, submission_key, snapshot)
        VALUES ($1::bigint, $2::bigint, 1, $3, $4, $5::jsonb) RETURNING id::text AS id`,
-      [eventId, g.rows[0].id, owner1.id, `vote-key-${g.rows[0].id}`, JSON.stringify({ title })],
+      [eventId, g.rows[0].id, owner1.id, `vote-key-${randomUUID().slice(0, 8)}`, JSON.stringify({ title })],
     );
     if (published) {
       await pool.query(`UPDATE event_games SET published_version_id = $2::bigint, published_at = clock_timestamp() WHERE id = $1::bigint`, [g.rows[0].id, v.rows[0].id]);
@@ -198,6 +198,38 @@ test('AC-24 voting windows, own-team block, 20 concurrent votes, move, invalidat
   const invRow = afterInv.votes.find((v) => v.id === voteId);
   assert.equal(invRow.status, 'invalidated');
   assert.equal(invRow.invalidatedReason, 'Şüpheli tekrarlı davranış');
+
+  // Item 4: Invalidated voter CANNOT vote again until organizer reinstates with reason!
+  await assert.rejects(
+    () => votingSvc.castOrMoveVote(voterP, s.slug, { gameId: s.g2 }, hdrs),
+    (e) => e.code === 'FORBIDDEN',
+  );
+  // Direct SQL insert also blocked while voter is barred
+  await assert.rejects(() =>
+    pool.query(
+      `INSERT INTO event_public_votes(event_id, voter_user_id, game_id, status) VALUES ($1::bigint, $2, $3::bigint, 'valid')`,
+      [s.eventId, s.voter.id, s.g2],
+    ),
+  );
+  // Item 10: lone surrogate rejected in invalidate/reinstate reasons
+  await assert.rejects(
+    () => votingSvc.reinstateVoterRight(orgP, s.slug, voteId, { reason: 'Bad\ud800reason' }),
+    (e) => e.code === 'VALIDATION_ERROR',
+  );
+  // Organizer reinstates voter with reason -> history logs 'reinstated', voter can vote again!
+  await votingSvc.reinstateVoterRight(orgP, s.slug, voteId, { reason: 'Hatalı inceleme, hak iade edildi' });
+  const histRes = await pool.query(
+    `SELECT action, reason FROM event_public_vote_history WHERE vote_id = $1::bigint ORDER BY id DESC LIMIT 1`,
+    [voteId],
+  );
+  assert.equal(histRes.rows[0].action, 'reinstated');
+  assert.equal(histRes.rows[0].reason, 'Hatalı inceleme, hak iade edildi');
+  const revote = await votingSvc.castOrMoveVote(voterP, s.slug, { gameId: s.g2 }, hdrs);
+  assert.equal(revote.voted, true);
+  assert.notEqual(revote.voteId, voteId);
+  // Old invalidated vote stays immutable
+  const oldVoteCheck = await pool.query(`SELECT status FROM event_public_votes WHERE id = $1::bigint`, [voteId]);
+  assert.equal(oldVoteCheck.rows[0].status, 'invalidated');
 });
 
 test.after(async () => {

@@ -26,6 +26,7 @@ export function OrganizerCertificatesPanel({ slug }: { slug: string }) {
     accentColor: '#b83817',
   });
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
+  const [bulkMismatchReason, setBulkMismatchReason] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -118,6 +119,33 @@ export function OrganizerCertificatesPanel({ slug }: { slug: string }) {
     }
   }
 
+  async function revokeMismatched() {
+    const reason = bulkMismatchReason.trim();
+    if (!reason) {
+      setError('Toplu iptal gerekçesi yazmalısınız.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(slug)}/certificates/manage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'revoke_mismatched_awards', reason }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message ?? 'Uyuşmayan belgeler iptal edilemedi.');
+      setMessage(`Güncel sonuçla uyuşmayan ${json.revokedCount} ödül belgesi iptal edildi.`);
+      setBulkMismatchReason('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'İşlem başarısız.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading) return <p className={styles.muted}>Sertifika yönetimi yükleniyor…</p>;
   if (!data) return <p className={styles.error}>{error || 'Veri bulunamadı.'}</p>;
 
@@ -161,6 +189,56 @@ export function OrganizerCertificatesPanel({ slug }: { slug: string }) {
         </form>
       </section>
 
+      {/* 1b. Mismatched award certificates warning */}
+      {(data.mismatchedAwardCertificates ?? []).length > 0 && (
+        <section className={styles.panel}>
+          <h2 className={styles.panelTitle}>Güncel sonuçla uyuşmayan ödül belgeleri</h2>
+          <p className={styles.notice}>
+            Sonuç düzeltmesinden sonra aşağıdaki geçerli ödül belgeleri güncel yayımlanmış sonuçla uyuşmuyor. Belgeler kendiliğinden iptal edilmez; isterseniz gerekçeyle topluca iptal edebilirsiniz.
+          </p>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Numara</th>
+                  <th>Kişi</th>
+                  <th>Ödül</th>
+                  <th>Oyun</th>
+                  <th>Durum</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.mismatchedAwardCertificates.map((m: any) => (
+                  <tr key={m.id}>
+                    <td className={styles.mono}>{m.certificateNumber}</td>
+                    <td>{m.recipientName}</td>
+                    <td>{m.awardLabel}</td>
+                    <td>{m.gameTitle}</td>
+                    <td>{m.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className={styles.actions}>
+            <input
+              type="text"
+              placeholder="Toplu iptal gerekçesi"
+              value={bulkMismatchReason}
+              onChange={(e) => setBulkMismatchReason(e.target.value)}
+            />
+            <button
+              type="button"
+              className={styles.btnDanger}
+              disabled={busy}
+              onClick={revokeMismatched}
+            >
+              Uyuşmayanları topluca iptal et ({data.mismatchedAwardCertificates.length})
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 2. Eligibility & Issue */}
       <section className={styles.panel}>
         <div className={styles.actions} style={{ marginTop: 0, justifyContent: 'space-between' }}>
@@ -199,8 +277,14 @@ export function OrganizerCertificatesPanel({ slug }: { slug: string }) {
                   <td>{c.recipientName}</td>
                   <td>{TYPE_TR[c.certificateType] ?? c.certificateType}{c.awardLabel ? ` · ${c.awardLabel}` : ''}</td>
                   <td>
-                    <span className={`${styles.badge} ${c.alreadyIssuedNumber ? styles.badgeOk : c.eligible ? styles.badgeWarn : styles.badgeDanger}`}>
-                      {c.alreadyIssuedNumber ? 'Üretildi' : c.eligible ? 'Uygun' : 'Uygun değil'}
+                    <span className={`${styles.badge} ${c.alreadyIssuedNumber ? styles.badgeOk : c.eligible ? styles.badgeWarn : c.eligibilityStatus === 'no_attendance' ? styles.badge : styles.badgeDanger}`}>
+                      {c.alreadyIssuedNumber
+                        ? 'Üretildi'
+                        : c.eligible
+                          ? 'Uygun'
+                          : c.eligibilityStatus === 'no_attendance'
+                            ? 'Yoklama kaydı yok'
+                            : 'Uygun değil'}
                     </span>
                   </td>
                   <td>{c.reason}</td>
@@ -223,6 +307,26 @@ export function OrganizerCertificatesPanel({ slug }: { slug: string }) {
                         }
                       >
                         Üret
+                      </button>
+                    ) : c.eligibilityStatus === 'no_attendance' && !c.alreadyIssuedNumber ? (
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        disabled={busy}
+                        onClick={() =>
+                          issue(
+                            {
+                              mode: 'single',
+                              userId: c.userId,
+                              certificateType: c.certificateType,
+                              awardKey: c.awardKey,
+                              confirmNoAttendance: true,
+                            },
+                            'Yoklama kaydı olmayan katılımcı için belge onaylanarak üretildi',
+                          )
+                        }
+                      >
+                        Onayla ve üret
                       </button>
                     ) : c.alreadyIssuedNumber ? (
                       <span className={styles.mono}>{c.alreadyIssuedNumber}</span>

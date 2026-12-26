@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { SiteHeader } from '@/app/components/site-header';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
-import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { getPublicResultsForEvent } from '@/lib/jury/jury-service';
 import { AWARD_KIND_LABELS, formatScoreTr } from '@/lib/jury/jury-types';
 import styles from '@/app/components/w05-panels.module.css';
@@ -18,11 +18,10 @@ export default async function EventResultsPage({
 }) {
   const { slug } = await params;
   const principal = await getAuthenticatedPrincipal(await headers()).catch(() => null);
-  const [event, data] = await Promise.all([
-    findEventBySlugForAuth(slug),
-    getPublicResultsForEvent(slug, principal),
-  ]);
-  if (!event || !data) notFound();
+  const event = await findVisibleEventBySlugForPrincipal(slug, principal);
+  if (!event) notFound();
+  const data = await getPublicResultsForEvent(slug, principal);
+  if (!data) notFound();
 
   return (
     <>
@@ -61,7 +60,7 @@ export default async function EventResultsPage({
                 <h2 className={styles.panelTitle}>Ödüller</h2>
                 <div className={styles.awardGrid}>
                   {data.snapshot.awards.map((award, idx) => (
-                    <article key={`${award.categoryKey}-${award.gameId}-${idx}`} className={styles.awardCard}>
+                    <article key={`${award.categoryKey}-${award.gameSlug}-${idx}`} className={styles.awardCard}>
                       <p className={styles.eyebrow}>{AWARD_KIND_LABELS[award.kind] ?? 'Ödül'}</p>
                       <h3 className={styles.panelTitle}>{award.categoryLabel}</h3>
                       <p>
@@ -91,7 +90,7 @@ export default async function EventResultsPage({
                   </thead>
                   <tbody>
                     {data.snapshot.results.map((row) => (
-                      <tr key={row.gameId}>
+                      <tr key={row.slug}>
                         <td>
                           {row.rank}
                           {row.tied ? ' (eşit)' : ''}
@@ -126,7 +125,7 @@ export default async function EventResultsPage({
                     </thead>
                     <tbody>
                       {data.snapshot.peoplesChoiceSummary.map((row) => (
-                        <tr key={row.gameId}>
+                        <tr key={row.gameSlug}>
                           <td>
                             <Link href={`/games/${row.gameSlug}`}>{row.gameTitle}</Link>
                           </td>

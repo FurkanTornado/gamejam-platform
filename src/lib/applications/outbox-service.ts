@@ -10,6 +10,7 @@ import {
   markOutboxDeliveredToSyntheticMailbox,
   markOutboxDeliveryRetryOrFailed,
 } from '@/lib/applications/outbox-repository';
+import { enqueueDueScheduledResultsEmails } from '@/lib/jury/jury-repository';
 import type { SyntheticLocalMailboxMessage } from '@/lib/applications/types';
 
 export type OutboxDispatchResult = {
@@ -49,6 +50,7 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
 
   try {
     await client.query('BEGIN');
+    await enqueueDueScheduledResultsEmails(client, options.eventId);
     const claimed = await claimDueOutboxRowsForProcessing(client, limit, options.eventId);
 
     for (const row of claimed) {

@@ -3,6 +3,7 @@ import { getDatabasePool } from '@/lib/db/pool';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { findActiveTeamForUser, hasActiveRole, lockEvent } from '@/lib/teams/team-repository';
 import { parseIstanbulTimestampInput } from '@/lib/jury/jury-service';
 import {
@@ -15,18 +16,32 @@ import {
   getUserActiveVote,
   getVotingSettings,
   isResultsPublishedForEvent,
+  isVoterVotingBlocked,
+  listOrganizerVoteHistory,
   listOrganizerVotes,
   listVotableGames,
   upsertVotingSettings,
 } from './voting-repository';
 
 const POSITIVE_BIGINT_RE = /^[1-9]\d{0,17}$/;
+const INVALID_UNICODE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 function parseId(value: unknown, label: string): string {
   if (typeof value !== 'string' || !POSITIVE_BIGINT_RE.test(value)) {
     throw new AppError('VALIDATION_ERROR', `${label} geçersiz.`);
   }
   return value;
+}
+
+function parseReason(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.includes('\0') || INVALID_UNICODE.test(value)) {
+    throw new AppError('VALIDATION_ERROR', `${label} geçersiz.`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 1000) {
+    throw new AppError('VALIDATION_ERROR', `${label} gereklidir (1–1000 karakter).`);
+  }
+  return trimmed;
 }
 
 async function withEventTx<T>(eventId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -69,28 +84,29 @@ export async function getPublicVotingPageData(
   slug: string,
   principal: AuthenticatedPrincipal | null,
 ) {
-  const event = await findEventBySlugForAuth(slug.trim());
+  const event = await findVisibleEventBySlugForPrincipal(slug.trim(), principal);
   if (!event) return null;
 
   const client = await getDatabasePool().connect();
   try {
-    const [settings, resultsPublished] = await Promise.all([
-      getVotingSettings(client, event.id),
-      isResultsPublishedForEvent(client, event.id),
-    ]);
+    const settings = await getVotingSettings(client, event.id);
+    const resultsPublished = await isResultsPublishedForEvent(client, event.id);
     const games = await listVotableGames(client, event.id, resultsPublished);
     let ownTeamId: string | null = null;
     let myVote = null;
+    let votingBlocked = false;
     if (principal) {
       const team = await findActiveTeamForUser(client, event.id, principal.userId);
       ownTeamId = (team?.teamId as string | undefined) ?? null;
       myVote = await getUserActiveVote(client, event.id, principal.userId);
+      votingBlocked = await isVoterVotingBlocked(client, event.id, principal.userId);
     }
 
     return {
       event: { slug: event.slug, name: event.name, status: event.status },
       settings,
       resultsPublished,
+      votingBlocked,
       games: games.map((g) => ({
         gameId: g.gameId,
         slug: g.slug,
@@ -117,7 +133,7 @@ export async function castOrMoveVote(
   body: unknown,
   headers: Headers,
 ) {
-  const event = await findEventBySlugForAuth(slug.trim());
+  const event = await findVisibleEventBySlugForPrincipal(slug.trim(), principal);
   if (!event) throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new AppError('VALIDATION_ERROR', 'İstek gövdesi geçersiz.');
@@ -150,6 +166,10 @@ export async function castOrMoveVote(
     }
     if (settings.hasEnded) {
       throw new AppError('CONFLICT', 'Halk oylaması sona erdi.');
+    }
+
+    if (await isVoterVotingBlocked(client, event.id, principal.userId)) {
+      throw new AppError('FORBIDDEN', 'Geçersiz sayılan oy nedeniyle bu etkinlikteki oy hakkınız kapatıldı.');
     }
 
     const gameRes = await client.query<{
@@ -244,14 +264,21 @@ export async function getOrganizerVotingOverview(principal: AuthenticatedPrincip
   const event = await requireOrganizerForEvent(principal, slug);
   const client = await getDatabasePool().connect();
   try {
-    const [settings, games, votes] = await Promise.all([
-      getVotingSettings(client, event.id),
-      listVotableGames(client, event.id, true),
-      listOrganizerVotes(client, event.id),
-    ]);
+    const settings = await getVotingSettings(client, event.id);
+    const games = await listVotableGames(client, event.id, true);
+    const votes = await listOrganizerVotes(client, event.id);
+    const voteHistory = await listOrganizerVoteHistory(client, event.id);
+    const lockRes = await client.query<{ locked: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM event_result_snapshots
+         WHERE event_id = $1::bigint AND status IN ('finalized', 'published')
+       ) AS locked`,
+      [event.id],
+    );
     return {
       event,
       settings,
+      votingLocked: lockRes.rows[0]?.locked ?? false,
       games: games.map((g) => ({
         gameId: g.gameId,
         slug: g.slug,
@@ -259,6 +286,7 @@ export async function getOrganizerVotingOverview(principal: AuthenticatedPrincip
         voteCount: g.voteCount ?? 0,
       })),
       votes,
+      voteHistory,
     };
   } finally {
     client.release();
@@ -285,6 +313,19 @@ export async function saveVotingSettings(
   }
 
   return withEventTx(event.id, async (client) => {
+    const lockedRes = await client.query<{ locked: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM event_result_snapshots
+         WHERE event_id = $1::bigint AND status IN ('finalized', 'published')
+       ) AS locked`,
+      [event.id],
+    );
+    if (lockedRes.rows[0]?.locked) {
+      throw new AppError(
+        'CONFLICT',
+        'Kesinleşmiş veya yayımlanmış sonuç varken halk oylaması saatleri değiştirilemez ve oylama yeniden açılamaz.',
+      );
+    }
     await upsertVotingSettings(client, event.id, startsAt, endsAt, principal.userId);
     return { saved: true, startsAt, endsAt };
   });
@@ -301,11 +342,7 @@ export async function invalidatePublicVote(
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new AppError('VALIDATION_ERROR', 'İstek gövdesi geçersiz.');
   }
-  const rawReason = (body as Record<string, unknown>).reason;
-  const reason = typeof rawReason === 'string' ? rawReason.trim() : '';
-  if (!reason || reason.length > 1000) {
-    throw new AppError('VALIDATION_ERROR', 'Oy geçersiz kılma gerekçesi gereklidir (1–1000 karakter).');
-  }
+  const reason = parseReason((body as Record<string, unknown>).reason, 'Oy geçersiz kılma gerekçesi');
 
   return withEventTx(event.id, async (client) => {
     const res = await client.query<{ gameId: string; status: string }>(
@@ -339,5 +376,42 @@ export async function invalidatePublicVote(
       [event.id, voteId, vote.gameId, principal.userId, reason],
     );
     return { invalidated: true };
+  });
+}
+
+export async function reinstateVoterRight(
+  principal: AuthenticatedPrincipal,
+  slug: string,
+  voteIdParam: string,
+  body: unknown,
+) {
+  const event = await requireOrganizerForEvent(principal, slug);
+  const voteId = parseId(voteIdParam, 'Oy kimliği');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new AppError('VALIDATION_ERROR', 'İstek gövdesi geçersiz.');
+  }
+  const reason = parseReason((body as Record<string, unknown>).reason, 'Oy hakkı geri verme gerekçesi');
+
+  return withEventTx(event.id, async (client) => {
+    const res = await client.query<{ voterUserId: string; status: string }>(
+      `SELECT voter_user_id AS "voterUserId", status
+       FROM event_public_votes
+       WHERE event_id = $1::bigint AND id = $2::bigint`,
+      [event.id, voteId],
+    );
+    const vote = res.rows[0];
+    if (!vote) throw new AppError('NOT_FOUND', 'Oy kaydı bulunamadı.');
+    if (!(await isVoterVotingBlocked(client, event.id, vote.voterUserId))) {
+      throw new AppError('CONFLICT', 'Bu kişinin oy hakkı zaten açık.');
+    }
+
+    await client.query(
+      `INSERT INTO event_public_vote_history(
+         event_id, vote_id, action, from_game_id, to_game_id, actor_user_id, reason
+       )
+       VALUES ($1::bigint, $2::bigint, 'reinstated', NULL, NULL, $3, $4)`,
+      [event.id, voteId, principal.userId, reason],
+    );
+    return { reinstated: true };
   });
 }

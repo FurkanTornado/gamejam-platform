@@ -38,6 +38,7 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
   const [voteStarts, setVoteStarts] = useState('');
   const [voteEnds, setVoteEnds] = useState('');
   const [voteReasons, setVoteReasons] = useState<Record<string, string>>({});
+  const [reinstateReasons, setReinstateReasons] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -130,6 +131,37 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error?.message ?? 'Oy geçersiz sayılamadı.');
       setMessage('Oy gerekçeyle geçersiz sayıldı.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'İşlem başarısız.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reinstateVote(voteId: string) {
+    const reason = (reinstateReasons[voteId] ?? '').trim();
+    if (!reason) {
+      setError('Oy hakkı geri verme gerekçesi yazmalısınız.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(slug)}/votes/manage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reinstate', voteId, reason }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error?.message ?? 'Oy hakkı geri verilemedi.');
+      setMessage('Oy hakkı gerekçeyle geri verildi.');
+      setReinstateReasons((prev) => {
+        const next = { ...prev };
+        delete next[voteId];
+        return next;
+      });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
@@ -378,6 +410,19 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
                   />
                   <button
                     type="button"
+                    className={styles.btnSecondary}
+                    disabled={busy}
+                    onClick={() =>
+                      postResultsAction(
+                        { action: 'correct', snapshotId: snap.id, reason: correctionReason, publishImmediately: false },
+                        'Düzeltme kaydı hazırlandı; eski sonuç yayımlanana kadar görünür kalır.',
+                      )
+                    }
+                  >
+                    Düzeltme hazırla
+                  </button>
+                  <button
+                    type="button"
                     className={styles.btnDanger}
                     disabled={busy}
                     onClick={() =>
@@ -400,17 +445,22 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
       <section className={styles.panel}>
         <h2 className={styles.panelTitle}>Halk oylaması ayarları</h2>
         <p className={styles.muted}>Saatler Türkiye saatidir (Europe/Istanbul). Yalnız yayımlanmış, demo olmayan oyunlar oylanır.</p>
+        {votingData?.votingLocked && (
+          <p className={styles.notice}>
+            Kesinleşmiş veya yayımlanmış sonuç kaydı varken oylama saatleri değiştirilemez ve oylama yeniden açılamaz. Yayımlanmamış sonuç geri alınırsa saatler tekrar düzenlenebilir.
+          </p>
+        )}
         <form onSubmit={saveVoteWindow} className={styles.grid}>
           <label className={styles.field}>
             Oylama başlangıcı
-            <input type="datetime-local" value={voteStarts} onChange={(e) => setVoteStarts(e.target.value)} />
+            <input type="datetime-local" disabled={Boolean(votingData?.votingLocked)} value={voteStarts} onChange={(e) => setVoteStarts(e.target.value)} />
           </label>
           <label className={styles.field}>
             Oylama bitişi
-            <input type="datetime-local" value={voteEnds} onChange={(e) => setVoteEnds(e.target.value)} />
+            <input type="datetime-local" disabled={Boolean(votingData?.votingLocked)} value={voteEnds} onChange={(e) => setVoteEnds(e.target.value)} />
           </label>
           <div className={styles.full}>
-            <button type="submit" className={styles.btnPrimary} disabled={busy}>
+            <button type="submit" className={styles.btnPrimary} disabled={busy || Boolean(votingData?.votingLocked)}>
               Oylama saatlerini kaydet
             </button>
           </div>
@@ -483,7 +533,27 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
                         </button>
                       </div>
                     ) : (
-                      <span className={styles.muted}>{v.invalidatedReason}</span>
+                      <div>
+                        <span className={styles.muted}>{v.invalidatedReason}</span>
+                        {v.votingBlocked && (
+                          <div className={styles.actions} style={{ marginTop: 6 }}>
+                            <input
+                              type="text"
+                              placeholder="Hak geri verme gerekçesi"
+                              value={reinstateReasons[v.id] ?? ''}
+                              onChange={(e) => setReinstateReasons({ ...reinstateReasons, [v.id]: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              className={styles.btnSecondary}
+                              disabled={busy}
+                              onClick={() => reinstateVote(v.id)}
+                            >
+                              Oy hakkını geri ver
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -491,6 +561,37 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
             </tbody>
           </table>
         </div>
+
+        {(votingData?.voteHistory ?? []).length > 0 && (
+          <>
+            <hr className={styles.divider} />
+            <h3>Oy hakkı değişiklik geçmişi</h3>
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Seçmen</th>
+                    <th>İşlem</th>
+                    <th>Yapan</th>
+                    <th>Gerekçe</th>
+                    <th>Tarih</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {votingData.voteHistory.map((h: any) => (
+                    <tr key={h.id}>
+                      <td>{h.voterName}</td>
+                      <td>{h.action === 'invalidated' ? 'Oy geçersiz sayıldı (hak kapandı)' : 'Oy hakkı geri verildi'}</td>
+                      <td>{h.actorName}</td>
+                      <td>{h.reason}</td>
+                      <td>{new Date(h.createdAt).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

@@ -4,7 +4,7 @@ import { SiteHeader } from '@/app/components/site-header';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { JuryWorkspacePanel } from '@/app/components/jury-workspace-panel';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
-import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { notFound } from 'next/navigation';
 import styles from '@/app/components/w05-panels.module.css';
 
@@ -20,7 +20,7 @@ export default async function EventJuryPage({
   if (!principal) {
     redirect(`/organizer/sign-in?mode=applicant&event=${encodeURIComponent(slug)}&section=jury`);
   }
-  const event = await findEventBySlugForAuth(slug);
+  const event = await findVisibleEventBySlugForPrincipal(slug, principal);
   if (!event) notFound();
 
   return (

@@ -68,6 +68,25 @@ export async function isResultsPublishedForEvent(client: DbClient, eventId: stri
   return res.rows[0]?.published ?? false;
 }
 
+export async function isVoterVotingBlocked(
+  client: DbClient,
+  eventId: string,
+  userId: string,
+): Promise<boolean> {
+  const res = await client.query<{ action: string }>(
+    `SELECT h.action
+     FROM event_public_vote_history h
+     JOIN event_public_votes pv ON pv.event_id = h.event_id AND pv.id = h.vote_id
+     WHERE h.event_id = $1::bigint
+       AND pv.voter_user_id = $2
+       AND h.action IN ('invalidated', 'reinstated')
+     ORDER BY h.id DESC
+     LIMIT 1`,
+    [eventId, userId],
+  );
+  return res.rows[0]?.action === 'invalidated';
+}
+
 export async function listVotableGames(
   client: DbClient,
   eventId: string,
@@ -151,6 +170,7 @@ export async function listOrganizerVotes(client: DbClient, eventId: string) {
     isGamePublished: boolean;
     status: 'valid' | 'invalidated';
     invalidatedReason: string;
+    votingBlocked: boolean;
     createdAt: string;
     updatedAt: string;
   }>(
@@ -162,6 +182,16 @@ export async function listOrganizerVotes(client: DbClient, eventId: string) {
             (g.published_version_id IS NOT NULL) AS "isGamePublished",
             pv.status,
             pv.invalidated_reason AS "invalidatedReason",
+            (
+              SELECT h.action = 'invalidated'
+              FROM event_public_vote_history h
+              JOIN event_public_votes pv2 ON pv2.event_id = h.event_id AND pv2.id = h.vote_id
+              WHERE h.event_id = pv.event_id
+                AND pv2.voter_user_id = pv.voter_user_id
+                AND h.action IN ('invalidated', 'reinstated')
+              ORDER BY h.id DESC
+              LIMIT 1
+            ) AS "votingBlocked",
             pv.created_at::text AS "createdAt",
             pv.updated_at::text AS "updatedAt"
      FROM event_public_votes pv
@@ -172,6 +202,41 @@ export async function listOrganizerVotes(client: DbClient, eventId: string) {
      WHERE pv.event_id = $1::bigint
      ORDER BY pv.updated_at DESC, pv.id DESC
      LIMIT 500`,
+    [eventId],
+  );
+  return res.rows.map((row) => ({
+    ...row,
+    votingBlocked: Boolean(row.votingBlocked),
+  }));
+}
+
+export async function listOrganizerVoteHistory(client: DbClient, eventId: string) {
+  const res = await client.query<{
+    id: string;
+    voteId: string;
+    voterName: string;
+    action: string;
+    reason: string;
+    actorName: string;
+    createdAt: string;
+  }>(
+    `SELECT h.id::text AS id,
+            h.vote_id::text AS "voteId",
+            COALESCE(NULLIF(vp.display_name, ''), vu.name) AS "voterName",
+            h.action,
+            h.reason,
+            COALESCE(NULLIF(ap.display_name, ''), au.name) AS "actorName",
+            h.created_at::text AS "createdAt"
+     FROM event_public_vote_history h
+     JOIN event_public_votes pv ON pv.event_id = h.event_id AND pv.id = h.vote_id
+     JOIN "user" vu ON vu.id = pv.voter_user_id
+     LEFT JOIN user_profiles vp ON vp.user_id = vu.id
+     JOIN "user" au ON au.id = h.actor_user_id
+     LEFT JOIN user_profiles ap ON ap.user_id = au.id
+     WHERE h.event_id = $1::bigint
+       AND h.action IN ('invalidated', 'reinstated')
+     ORDER BY h.id DESC
+     LIMIT 200`,
     [eventId],
   );
   return res.rows;

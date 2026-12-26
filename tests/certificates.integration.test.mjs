@@ -33,6 +33,7 @@ function loadModules() {
     return {
       certSvc: require(join(root, 'src/lib/certificates/certificate-service.ts')),
       certPdf: require(join(root, 'src/lib/certificates/certificate-pdf.ts')),
+      jurySvc: require(join(root, 'src/lib/jury/jury-service.ts')),
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
     };
   } finally {
@@ -197,6 +198,141 @@ test('AC-22 eligibility, template validation, concurrent issuance, PDF/QR, verif
   assert.notEqual(newNumber, certNumber);
   assert.equal((await certSvc.verifyCertificatePublic(newNumber)).status, 'valid');
   assert.equal((await certSvc.verifyCertificatePublic(certNumber)).status, 'revoked');
+
+  // Item 10: Lone surrogate rejected in certificate template and revoke reason
+  await assert.rejects(
+    () => certSvc.saveCertificateTemplate(orgP, s.slug, {
+      title: 'Belge\ud800',
+      bodyTemplate: 'Merhaba {{ad}}',
+      signerName: 'İmza',
+      signerTitle: 'Koordinatör',
+      accentColor: '#b83817',
+    }),
+    (err) => err.code === 'VALIDATION_ERROR',
+  );
+  await assert.rejects(
+    () => certSvc.revokeCertificate(orgP, s.slug, { certificateId: reissue.certificates[0].id, reason: 'Bad\ud800' }),
+    (err) => err.code === 'VALIDATION_ERROR',
+  );
+});
+
+test('attendance no-record separation, no-training eligibility, and mismatched award certificates after correction', async () => {
+  const { certSvc, jurySvc } = mods;
+
+  // Part A: Event with realized training & participant with NO attendance rows
+  const s = await setupCertScenario();
+  const orgP = principalFor(s.org);
+  const pNoRecord = await makeUser('cpnorec', 'Yoklamasız Katılımcı');
+  await pool.query(
+    `INSERT INTO event_memberships(event_id, user_id, role_code, status) VALUES ($1::bigint, $2, 'participant', 'active')`,
+    [s.eventId, pNoRecord.id],
+  );
+  const ovA = await certSvc.getOrganizerCertificatesOverview(orgP, s.slug);
+  const cNoRec = ovA.candidates.find((c) => c.userId === pNoRecord.id);
+  assert.equal(cNoRec.eligibilityStatus, 'no_attendance');
+  assert.equal(cNoRec.eligible, false);
+  assert.equal(cNoRec.requiresIndividualApproval, true);
+  assert.match(cNoRec.reason, /yoklama kaydı yok/i);
+
+  // Batch issuance MUST exclude pNoRecord
+  await certSvc.issueCertificates(orgP, s.slug, { mode: 'batch', certificateType: 'participant' });
+  const issuedAfterBatch = await pool.query(
+    `SELECT user_id FROM event_certificates WHERE event_id = $1::bigint AND certificate_type = 'participant'`,
+    [s.eventId],
+  );
+  assert.ok(!issuedAfterBatch.rows.some((r) => r.user_id === pNoRecord.id));
+  assert.ok(issuedAfterBatch.rows.some((r) => r.user_id === s.pOk.id));
+
+  // Single without confirmation rejected; single WITH confirmNoAttendance succeeds!
+  await assert.rejects(
+    () => certSvc.issueCertificates(orgP, s.slug, { mode: 'single', userId: pNoRecord.id, certificateType: 'participant' }),
+    (err) => err.code === 'CONFLICT',
+  );
+  const manual = await certSvc.issueCertificates(orgP, s.slug, {
+    mode: 'single',
+    userId: pNoRecord.id,
+    certificateType: 'participant',
+    confirmNoAttendance: true,
+  });
+  assert.equal(manual.issuedCount, 1);
+
+  // Part B: Event with ZERO trainings -> participant IS eligible again!
+  const noTrainSlug = `notrain-${randomUUID().slice(0, 8)}`;
+  const ntEv = await pool.query(
+    `INSERT INTO events(slug, name, event_year, event_date, location, description, status)
+     VALUES ($1, $2, 2026, CURRENT_DATE, 'Test', 'Sentetik', 'published') RETURNING id::text AS id`,
+    [noTrainSlug, `Eğitimsiz ${noTrainSlug}`],
+  );
+  const ntEventId = ntEv.rows[0].id;
+  const ntOrg = await makeUser('ntorg', 'Eğitimsiz Org');
+  const ntPart = await makeUser('ntpart', 'Eğitimsiz Katılımcı');
+  await pool.query(`INSERT INTO event_memberships(event_id, user_id, role_code, status) VALUES ($1::bigint, $2, 'organizer', 'active')`, [ntEventId, ntOrg.id]);
+  await pool.query(`INSERT INTO event_memberships(event_id, user_id, role_code, status) VALUES ($1::bigint, $2, 'participant', 'active')`, [ntEventId, ntPart.id]);
+  const ntOv = await certSvc.getOrganizerCertificatesOverview(principalFor(ntOrg), noTrainSlug);
+  const ntCand = ntOv.candidates.find((c) => c.userId === ntPart.id);
+  assert.equal(ntCand.eligible, true);
+  assert.equal(ntCand.eligibilityStatus, 'eligible');
+
+  // Part C: Item 6 - Mismatched award certificate after result correction
+  const jury = await makeUser('cjury', 'Ödül Jürisi');
+  const m1 = await makeUser('cm1', 'Birinci Üye');
+  const m2 = await makeUser('cm2', 'İkinci Üye');
+  for (const [u, r] of [[jury, 'jury'], [m1, 'participant'], [m2, 'participant']]) {
+    await pool.query(`INSERT INTO event_memberships(event_id, user_id, role_code, status) VALUES ($1::bigint, $2, $3, 'active')`, [ntEventId, u.id, r]);
+  }
+  const makeGame = async (name, owner) => {
+    const t = await pool.query(`INSERT INTO event_teams(event_id, generation, name, created_by) VALUES ($1::bigint, 1, $2, $3) RETURNING id::text AS id`, [ntEventId, `T-${name}`, ntOrg.id]);
+    await pool.query(`INSERT INTO event_team_memberships(event_id, team_id, user_id, role_type) VALUES ($1::bigint, $2::bigint, $3, 'programmer')`, [ntEventId, t.rows[0].id, owner.id]);
+    const g = await pool.query(`INSERT INTO event_games(event_id, team_id, slug, is_demo) VALUES ($1::bigint, $2::bigint, $3, false) RETURNING id::text AS id`, [ntEventId, t.rows[0].id, `cg-${randomUUID().slice(0, 8)}`]);
+    const v = await pool.query(`INSERT INTO event_game_versions(event_id, game_id, version_number, submitted_by, submission_key, snapshot) VALUES ($1::bigint, $2::bigint, 1, $3, $4, $5::jsonb) RETURNING id::text AS id`, [ntEventId, g.rows[0].id, owner.id, `ckey-${randomUUID().slice(0, 8)}`, JSON.stringify({ title: name })]);
+    await pool.query(`UPDATE event_games SET pinned_version_id = $2::bigint, published_version_id = $2::bigint, published_at = clock_timestamp() WHERE id = $1::bigint`, [g.rows[0].id, v.rows[0].id]);
+    return g.rows[0].id;
+  };
+  const g1 = await makeGame('Oyun Bir', m1);
+  const g2 = await makeGame('Oyun İki', m2);
+  const ntOrgP = principalFor(ntOrg);
+  const juryP = principalFor(jury);
+  await jurySvc.saveOrganizerRubric(ntOrgP, noTrainSlug, {
+    criteria: [{ key: 'genel', name: 'Genel', description: '', minScore: 0, maxScore: 10, weight: 100 }],
+  });
+  await jurySvc.assignJuryMember(ntOrgP, noTrainSlug, { juryUserId: jury.id, scope: 'all' });
+  const ev1 = await jurySvc.saveJuryEvaluation(juryP, noTrainSlug, g1, { scores: { genel: 9 }, submit: true, expectedRevision: 0 });
+  const ev2 = await jurySvc.saveJuryEvaluation(juryP, noTrainSlug, g2, { scores: { genel: 5 }, submit: true, expectedRevision: 0 });
+  const snap1 = await jurySvc.finalizeEventResults(ntOrgP, noTrainSlug);
+  await jurySvc.publishEventResults(ntOrgP, noTrainSlug, snap1.id, {});
+
+  // Issue 1st place award certificate to m1
+  const awardIssue = await certSvc.issueCertificates(ntOrgP, noTrainSlug, {
+    mode: 'single',
+    userId: m1.id,
+    certificateType: 'award',
+    awardKey: 'rank:1',
+  });
+  const oldAwardNum = awardIssue.certificates[0].certificateNumber;
+
+  // Flip winner: reopen & lower g1, raise g2, publish correction!
+  await jurySvc.reopenJuryEvaluation(ntOrgP, noTrainSlug, ev1.id, { reason: 'Hata düzeltme' });
+  await jurySvc.reopenJuryEvaluation(ntOrgP, noTrainSlug, ev2.id, { reason: 'Hata düzeltme' });
+  await jurySvc.saveJuryEvaluation(juryP, noTrainSlug, g1, { scores: { genel: 4 }, submit: true, expectedRevision: 2 });
+  await jurySvc.saveJuryEvaluation(juryP, noTrainSlug, g2, { scores: { genel: 10 }, submit: true, expectedRevision: 2 });
+  await jurySvc.correctEventResults(ntOrgP, noTrainSlug, snap1.id, { reason: 'Puan düzeltmesi', publishImmediately: true });
+
+  // Old cert is NOT auto-revoked!
+  assert.equal((await certSvc.verifyCertificatePublic(oldAwardNum)).status, 'valid');
+
+  // Organizer overview flags it in mismatchedAwardCertificates!
+  const afterCorrOv = await certSvc.getOrganizerCertificatesOverview(ntOrgP, noTrainSlug);
+  assert.equal(afterCorrOv.mismatchedAwardCertificates.length, 1);
+  assert.equal(afterCorrOv.mismatchedAwardCertificates[0].certificateNumber, oldAwardNum);
+
+  // Bulk revoke mismatched award certificates with reason
+  const bulk = await certSvc.bulkRevokeMismatchedAwardCertificates(ntOrgP, noTrainSlug, {
+    reason: 'Sonuç düzeltmesi sonrası geçersiz kaldı',
+  });
+  assert.equal(bulk.revokedCount, 1);
+  assert.equal((await certSvc.verifyCertificatePublic(oldAwardNum)).status, 'revoked');
+  const afterBulkOv = await certSvc.getOrganizerCertificatesOverview(ntOrgP, noTrainSlug);
+  assert.equal(afterBulkOv.mismatchedAwardCertificates.length, 0);
 });
 
 test.after(async () => {

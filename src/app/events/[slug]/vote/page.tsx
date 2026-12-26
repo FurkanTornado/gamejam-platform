@@ -4,7 +4,7 @@ import { SiteHeader } from '@/app/components/site-header';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { PublicVotingPanel } from '@/app/components/public-voting-panel';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
-import { findEventBySlugForAuth } from '@/lib/auth/auth-repository';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import styles from '@/app/components/w05-panels.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -15,10 +15,8 @@ export default async function EventVotePage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [event, principal] = await Promise.all([
-    findEventBySlugForAuth(slug),
-    getAuthenticatedPrincipal(await headers()).catch(() => null),
-  ]);
+  const principal = await getAuthenticatedPrincipal(await headers()).catch(() => null);
+  const event = await findVisibleEventBySlugForPrincipal(slug, principal);
   if (!event) notFound();
 
   return (

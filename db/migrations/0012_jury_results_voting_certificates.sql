@@ -259,7 +259,7 @@ CREATE TABLE event_result_snapshots (
 );
 CREATE UNIQUE INDEX event_result_snapshots_one_active
   ON event_result_snapshots(event_id)
-  WHERE status IN ('finalized', 'published');
+  WHERE status = 'finalized';
 CREATE INDEX event_result_snapshots_event_idx
   ON event_result_snapshots(event_id, snapshot_number DESC);
 
@@ -268,6 +268,51 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'result snapshots cannot be deleted';
   END IF;
+
+  PERFORM id FROM events WHERE id = NEW.event_id FOR UPDATE;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status = 'finalized'
+       AND EXISTS (
+         SELECT 1 FROM event_result_snapshots
+         WHERE event_id = NEW.event_id AND status = 'published'
+       ) THEN
+      IF NEW.supersedes_id IS NULL
+         OR NOT EXISTS (
+           SELECT 1 FROM event_result_snapshots
+           WHERE event_id = NEW.event_id
+             AND id = NEW.supersedes_id
+             AND status = 'published'
+         ) THEN
+        RAISE EXCEPTION 'new finalized snapshot must supersede an existing published result';
+      END IF;
+    END IF;
+    IF NEW.status = 'published' THEN
+      IF NEW.publish_at IS NOT NULL AND NEW.publish_at <= clock_timestamp() THEN
+        IF EXISTS (
+          SELECT 1 FROM event_result_snapshots
+          WHERE event_id = NEW.event_id
+            AND status = 'published'
+            AND publish_at IS NOT NULL
+            AND publish_at <= clock_timestamp()
+        ) THEN
+          RAISE EXCEPTION 'only one visible published result snapshot allowed';
+        END IF;
+      ELSE
+        IF EXISTS (
+          SELECT 1 FROM event_result_snapshots
+          WHERE event_id = NEW.event_id
+            AND status = 'published'
+            AND publish_at IS NOT NULL
+            AND publish_at > clock_timestamp()
+        ) THEN
+          RAISE EXCEPTION 'only one scheduled published result snapshot allowed';
+        END IF;
+      END IF;
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF NEW.event_id IS DISTINCT FROM OLD.event_id
      OR NEW.snapshot_number IS DISTINCT FROM OLD.snapshot_number
      OR NEW.results IS DISTINCT FROM OLD.results
@@ -283,10 +328,41 @@ BEGIN
   IF OLD.status IN ('revoked', 'superseded') THEN
     RAISE EXCEPTION 'terminal result snapshot cannot change status';
   END IF;
-  IF OLD.status = 'finalized' AND NEW.status IN ('revoked', 'published') THEN
+  IF OLD.status = 'finalized' AND NEW.status = 'revoked' THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.status = 'finalized' AND NEW.status = 'published' THEN
+    IF NEW.publish_at IS NOT NULL AND NEW.publish_at <= clock_timestamp() THEN
+      IF EXISTS (
+        SELECT 1 FROM event_result_snapshots
+        WHERE event_id = NEW.event_id
+          AND id <> OLD.id
+          AND status = 'published'
+          AND publish_at IS NOT NULL
+          AND publish_at <= clock_timestamp()
+      ) THEN
+        RAISE EXCEPTION 'only one visible published result snapshot allowed';
+      END IF;
+    ELSE
+      IF EXISTS (
+        SELECT 1 FROM event_result_snapshots
+        WHERE event_id = NEW.event_id
+          AND id <> OLD.id
+          AND status = 'published'
+          AND publish_at IS NOT NULL
+          AND publish_at > clock_timestamp()
+      ) THEN
+        RAISE EXCEPTION 'only one scheduled published result snapshot allowed';
+      END IF;
+    END IF;
     RETURN NEW;
   END IF;
   IF OLD.status = 'published' THEN
+    IF OLD.publish_at IS NOT NULL
+       AND OLD.publish_at <= clock_timestamp()
+       AND NEW.publish_at IS DISTINCT FROM OLD.publish_at THEN
+      RAISE EXCEPTION 'visible published result snapshot publish_at is immutable';
+    END IF;
     IF NEW.status = 'revoked' AND OLD.publish_at IS NOT NULL AND OLD.publish_at > clock_timestamp() THEN
       RETURN NEW;
     END IF;
@@ -299,7 +375,7 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER event_result_snapshots_immutable
-  BEFORE UPDATE OR DELETE ON event_result_snapshots
+  BEFORE INSERT OR UPDATE OR DELETE ON event_result_snapshots
   FOR EACH ROW EXECUTE FUNCTION guard_event_result_snapshot_mutation();
 
 -- ---------------------------------------------------------------------------
@@ -342,7 +418,7 @@ CREATE TABLE event_public_vote_history (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   event_id bigint NOT NULL,
   vote_id bigint NOT NULL,
-  action text NOT NULL CHECK (action IN ('cast', 'moved', 'invalidated')),
+  action text NOT NULL CHECK (action IN ('cast', 'moved', 'invalidated', 'reinstated')),
   from_game_id bigint,
   to_game_id bigint,
   actor_user_id text NOT NULL REFERENCES "user"(id) ON DELETE RESTRICT,
@@ -351,10 +427,33 @@ CREATE TABLE event_public_vote_history (
   FOREIGN KEY (event_id, vote_id) REFERENCES event_public_votes(event_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (event_id, from_game_id) REFERENCES event_games(event_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (event_id, to_game_id) REFERENCES event_games(event_id, id) ON DELETE RESTRICT,
-  CHECK (action <> 'invalidated' OR btrim(reason) <> '')
+  CHECK (action NOT IN ('invalidated', 'reinstated') OR btrim(reason) <> '')
 );
 CREATE INDEX event_public_vote_history_vote_idx
   ON event_public_vote_history(event_id, vote_id, id DESC);
+
+CREATE FUNCTION guard_event_public_vote_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  latest_action text;
+BEGIN
+  SELECT h.action INTO latest_action
+  FROM event_public_vote_history h
+  JOIN event_public_votes pv ON pv.event_id = h.event_id AND pv.id = h.vote_id
+  WHERE h.event_id = NEW.event_id
+    AND pv.voter_user_id = NEW.voter_user_id
+    AND h.action IN ('invalidated', 'reinstated')
+  ORDER BY h.id DESC
+  LIMIT 1;
+
+  IF latest_action = 'invalidated' THEN
+    RAISE EXCEPTION 'voter voting right is closed due to invalidated vote';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER event_public_votes_guard_insert
+  BEFORE INSERT ON event_public_votes
+  FOR EACH ROW EXECUTE FUNCTION guard_event_public_vote_insert();
 
 CREATE FUNCTION guard_event_public_vote_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

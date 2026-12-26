@@ -33,6 +33,8 @@ function loadModules() {
     return {
       jurySvc: require(join(root, 'src/lib/jury/jury-service.ts')),
       juryMath: require(join(root, 'src/lib/jury/jury-math.ts')),
+      votingSvc: require(join(root, 'src/lib/voting/voting-service.ts')),
+      outboxSvc: require(join(root, 'src/lib/applications/outbox-service.ts')),
       gameAccess: require(join(root, 'src/lib/games/game-access.ts')),
       gameSvc: require(join(root, 'src/lib/games/game-service.ts')),
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
@@ -153,12 +155,12 @@ async function setupScenario() {
     const v1 = await pool.query(
       `INSERT INTO event_game_versions(event_id, game_id, version_number, submitted_by, submission_key, snapshot)
        VALUES ($1::bigint, $2::bigint, 1, $3, $4, $5::jsonb) RETURNING id::text AS id`,
-      [eventId, gameId, members[0].id, `sub-${gameId}-1`, JSON.stringify({ title, shortDescription: 'Açıklama', members: members.map(m => ({ userId: m.id, name: m.name, roleType: 'programmer' })) })],
+      [eventId, gameId, members[0].id, `sub-${randomUUID().slice(0, 8)}-1`, JSON.stringify({ title, shortDescription: 'Açıklama', members: members.map(m => ({ userId: m.id, name: m.name, roleType: 'programmer' })) })],
     );
     const v2 = await pool.query(
       `INSERT INTO event_game_versions(event_id, game_id, version_number, submitted_by, submission_key, snapshot)
        VALUES ($1::bigint, $2::bigint, 2, $3, $4, $5::jsonb) RETURNING id::text AS id`,
-      [eventId, gameId, members[0].id, `sub-${gameId}-2`, JSON.stringify({ title: `${title} v2`, shortDescription: 'Açıklama v2', members: members.map(m => ({ userId: m.id, name: m.name, roleType: 'programmer' })) })],
+      [eventId, gameId, members[0].id, `sub-${randomUUID().slice(0, 8)}-2`, JSON.stringify({ title: `${title} v2`, shortDescription: 'Açıklama v2', members: members.map(m => ({ userId: m.id, name: m.name, roleType: 'programmer' })) })],
     );
     await pool.query(
       `UPDATE event_games
@@ -525,6 +527,250 @@ test('scoring math, tie-breaking, missing jury exclusion, pre-publish gating, ou
   assert.ok(corr.snapshotNumber > 3);
   const oldStatus = await pool.query(`SELECT status FROM event_result_snapshots WHERE id = $1::bigint`, [snap3.id]);
   assert.equal(oldStatus.rows[0].status, 'superseded');
+});
+
+test('correction prep/publish/schedule/revoke atomicity, voting lock, outbox dispatch, public payload sanitization, and unicode', async () => {
+  const { jurySvc, votingSvc, outboxSvc } = mods;
+  const s = await setupScenario();
+  const orgP = principalFor(s.org, [{
+    id: 'mem-org-reg',
+    eventId: s.eventId,
+    eventSlug: s.slug,
+    eventName: 'Test',
+    roleCode: 'organizer',
+    status: 'active',
+  }]);
+  const juryAP = principalFor(s.juryA);
+  const criteria = [
+    { key: 'a', name: 'A', description: '', minScore: 0, maxScore: 10, weight: 60 },
+    { key: 'b', name: 'B', description: '', minScore: 0, maxScore: 20, weight: 40 },
+  ];
+
+  // Item 10: lone surrogate rejected in award/rubric texts
+  await assert.rejects(
+    () => jurySvc.saveOrganizerRubric(orgP, s.slug, {
+      criteria: [{ key: 'a', name: 'Bad\ud800Name', description: '', minScore: 0, maxScore: 10, weight: 100 }],
+    }),
+    (err) => err.code === 'VALIDATION_ERROR',
+  );
+  await assert.rejects(
+    () => jurySvc.saveAwardDefinition(orgP, s.slug, {
+      kind: 'special',
+      label: 'Bad\ud800Award',
+      gameId: s.g1.gameId,
+      reason: 'Gerekçe',
+    }),
+    (err) => err.code === 'VALIDATION_ERROR',
+  );
+
+  await jurySvc.saveOrganizerRubric(orgP, s.slug, { criteria });
+  await jurySvc.assignJuryMember(orgP, s.slug, { juryUserId: s.juryA.id, scope: 'all' });
+  for (const [g, sc] of [[s.g1, { a: 9, b: 18 }], [s.g2, { a: 6, b: 12 }], [s.g3, { a: 5, b: 10 }]]) {
+    await jurySvc.saveJuryEvaluation(juryAP, s.slug, g.gameId, {
+      scores: sc,
+      teamFeedback: 'İyi iş',
+      privateNote: '',
+      submit: true,
+      expectedRevision: 0,
+    });
+  }
+
+  // Item 3: Cannot finalize while voting window is open/active
+  await votingSvc.saveVotingSettings(orgP, s.slug, {
+    startsAt: new Date(Date.now() - 3600_000).toISOString(),
+    endsAt: new Date(Date.now() + 3600_000).toISOString(),
+  });
+  await assert.rejects(
+    () => jurySvc.finalizeEventResults(orgP, s.slug),
+    (err) => err.code === 'CONFLICT',
+  );
+
+  // Close voting window -> now finalize succeeds
+  await votingSvc.saveVotingSettings(orgP, s.slug, {
+    startsAt: new Date(Date.now() - 7200_000).toISOString(),
+    endsAt: new Date(Date.now() - 60_000).toISOString(),
+  });
+  const snap1 = await jurySvc.finalizeEventResults(orgP, s.slug);
+
+  // Item 3: Cannot reopen or modify voting hours while finalized snapshot exists
+  await assert.rejects(
+    () => votingSvc.saveVotingSettings(orgP, s.slug, {
+      startsAt: new Date(Date.now() - 3600_000).toISOString(),
+      endsAt: new Date(Date.now() + 3600_000).toISOString(),
+    }),
+    (err) => err.code === 'CONFLICT',
+  );
+
+  // Revoking finalized snapshot unlocks voting settings again
+  await jurySvc.revokeEventResults(orgP, s.slug, snap1.id, { reason: 'Oylama uzatılacak' });
+  await votingSvc.saveVotingSettings(orgP, s.slug, {
+    startsAt: new Date(Date.now() - 7200_000).toISOString(),
+    endsAt: new Date(Date.now() - 10_000).toISOString(),
+  });
+
+  // Finalize & schedule future publish (Item 7)
+  const snap2 = await jurySvc.finalizeEventResults(orgP, s.slug);
+  const soonIso = new Date(Date.now() + 1200).toISOString();
+  await jurySvc.publishEventResults(orgP, s.slug, snap2.id, { publishAt: soonIso });
+
+  // Item 3: Voting settings locked while published snapshot exists
+  await assert.rejects(
+    () => votingSvc.saveVotingSettings(orgP, s.slug, {
+      startsAt: new Date(Date.now() - 3600_000).toISOString(),
+      endsAt: new Date(Date.now() + 3600_000).toISOString(),
+    }),
+    (err) => err.code === 'CONFLICT',
+  );
+
+  // Before publishAt: zero outbox emails even after dispatch!
+  await outboxSvc.dispatchLocalSyntheticOutboxBatch({ eventId: s.eventId });
+  const preOutbox = await pool.query(
+    `SELECT count(*)::int AS cnt FROM email_outbox WHERE event_id = $1::bigint AND message_type = 'results_published'`,
+    [s.eventId],
+  );
+  assert.equal(preOutbox.rows[0].cnt, 0);
+
+  // Wait for DB clock to pass soonIso
+  await new Promise((r) => setTimeout(r, 1800));
+
+  // Item 7: Outbox dispatch enqueues results_published once per member
+  await outboxSvc.dispatchLocalSyntheticOutboxBatch({ eventId: s.eventId });
+  await outboxSvc.dispatchLocalSyntheticOutboxBatch({ eventId: s.eventId });
+  const postOutbox = await pool.query(
+    `SELECT count(*)::int AS cnt FROM email_outbox WHERE event_id = $1::bigint AND message_type = 'results_published'`,
+    [s.eventId],
+  );
+  assert.ok(postOutbox.rows[0].cnt >= 3);
+  const dupOutbox = await pool.query(
+    `SELECT recipient_email, count(*)::int AS cnt FROM email_outbox
+     WHERE event_id = $1::bigint AND message_type = 'results_published'
+     GROUP BY recipient_email HAVING count(*) > 1`,
+    [s.eventId],
+  );
+  assert.equal(dupOutbox.rowCount, 0);
+
+  // Item 8: Public results payload must NOT expose internal IDs (snapshot.id, teamId, versionId, gameId)
+  const pubRes = await jurySvc.getPublicResultsForEvent(s.slug, principalFor(s.member1));
+  assert.equal(pubRes.published, true);
+  assert.equal('id' in pubRes.snapshot, false);
+  for (const r of pubRes.snapshot.results) {
+    assert.equal('teamId' in r, false);
+    assert.equal('versionId' in r, false);
+    assert.equal('gameId' in r, false);
+  }
+  for (const a of pubRes.snapshot.awards) {
+    assert.equal('gameId' in a, false);
+  }
+  for (const p of pubRes.snapshot.peoplesChoiceSummary) {
+    assert.equal('gameId' in p, false);
+  }
+
+  // Item 2: Non-correction finalized snapshot while published exists MUST fail in DB
+  await assert.rejects(() =>
+    pool.query(
+      `INSERT INTO event_result_snapshots(event_id, snapshot_number, status, results, awards, rubric_snapshot, finalized_by)
+       VALUES ($1::bigint, 99, 'finalized', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $2)`,
+      [s.eventId, s.org.id],
+    ),
+  );
+
+  // Item 2: Prepared correction keeps old snapshot published & visible!
+  const prep1 = await jurySvc.correctEventResults(orgP, s.slug, snap2.id, {
+    reason: 'Hazırlanan düzeltme',
+    publishImmediately: false,
+  });
+  const afterPrep = await pool.query(
+    `SELECT id::text AS id, status FROM event_result_snapshots WHERE id IN ($1::bigint, $2::bigint)`,
+    [snap2.id, prep1.id],
+  );
+  assert.equal(afterPrep.rows.find((r) => r.id === snap2.id).status, 'published');
+  assert.equal(afterPrep.rows.find((r) => r.id === prep1.id).status, 'finalized');
+  assert.equal((await jurySvc.getPublicResultsForEvent(s.slug, null)).snapshot.snapshotNumber, snap2.snapshotNumber);
+
+  // Item 2: Revoking unseen prepared correction leaves old published snapshot intact!
+  await jurySvc.revokeEventResults(orgP, s.slug, prep1.id, { reason: 'İptal edildi' });
+  assert.equal((await jurySvc.getPublicResultsForEvent(s.slug, null)).snapshot.snapshotNumber, snap2.snapshotNumber);
+  assert.equal((await pool.query(`SELECT status FROM event_result_snapshots WHERE id = $1::bigint`, [snap2.id])).rows[0].status, 'published');
+
+  // Item 2: Publishing a prepared correction immediately atomically supersedes old snapshot!
+  const prep2 = await jurySvc.correctEventResults(orgP, s.slug, snap2.id, {
+    reason: 'Yayına alınacak düzeltme',
+    publishImmediately: false,
+  });
+  await jurySvc.publishEventResults(orgP, s.slug, prep2.id, {});
+  const afterPub2 = await pool.query(
+    `SELECT id::text AS id, status FROM event_result_snapshots WHERE id IN ($1::bigint, $2::bigint)`,
+    [snap2.id, prep2.id],
+  );
+  assert.equal(afterPub2.rows.find((r) => r.id === snap2.id).status, 'superseded');
+  assert.equal(afterPub2.rows.find((r) => r.id === prep2.id).status, 'published');
+
+  // Item 2: Future-scheduled correction shows old until publish_at, then new!
+  const prep3 = await jurySvc.correctEventResults(orgP, s.slug, prep2.id, {
+    reason: 'İleri tarihli düzeltme',
+    publishImmediately: false,
+  });
+  const futureCorr = new Date(Date.now() + 1400).toISOString();
+  await jurySvc.publishEventResults(orgP, s.slug, prep3.id, { publishAt: futureCorr });
+  const beforeSwitch = await jurySvc.getPublicResultsForEvent(s.slug, null);
+  assert.equal(beforeSwitch.snapshot.snapshotNumber, prep2.snapshotNumber);
+
+  // Direct SQL cannot revoke visible old snapshot while future correction is pending
+  await assert.rejects(() =>
+    pool.query(
+      `UPDATE event_result_snapshots SET status = 'revoked', revoked_at = clock_timestamp(), revoke_reason = 'Yasak' WHERE id = $1::bigint`,
+      [prep2.id],
+    ),
+  );
+
+  // Wait for DB clock to reach futureCorr -> now prep3 is visible!
+  await new Promise((r) => setTimeout(r, 1900));
+  const afterSwitch = await jurySvc.getPublicResultsForEvent(s.slug, null);
+  assert.equal(afterSwitch.snapshot.snapshotNumber, prep3.snapshotNumber);
+
+  // Item 2: Visible published snapshot cannot be revoked via service OR direct SQL
+  await assert.rejects(
+    () => jurySvc.revokeEventResults(orgP, s.slug, prep3.id, { reason: 'Olmamalı' }),
+    (err) => err.code === 'CONFLICT',
+  );
+  await assert.rejects(() =>
+    pool.query(
+      `UPDATE event_result_snapshots SET status = 'revoked', revoked_at = clock_timestamp(), revoke_reason = 'Yasak' WHERE id = $1::bigint`,
+      [prep3.id],
+    ),
+  );
+});
+
+test('draft event visibility guard hides event name from non-members', async () => {
+  const { jurySvc, votingSvc } = mods;
+  const slug = `draft-vis-${randomUUID().slice(0, 8)}`;
+  const secretName = `Gizli Taslak Etkinlik ${slug}`;
+  const ev = await pool.query(
+    `INSERT INTO events(slug, name, event_year, event_date, location, description, status)
+     VALUES ($1, $2, 2026, CURRENT_DATE, 'Test', 'Gizli', 'draft')
+     RETURNING id::text AS id`,
+    [slug, secretName],
+  );
+  const member = await makeUser('dmem', 'Üye');
+  const outsider = await makeUser('dout', 'Yabancı');
+  await addRole(ev.rows[0].id, member.id, 'participant');
+
+  assert.equal(await jurySvc.getPublicResultsForEvent(slug, null), null);
+  assert.equal(await jurySvc.getPublicResultsForEvent(slug, principalFor(outsider)), null);
+  assert.ok(await jurySvc.getPublicResultsForEvent(slug, principalFor(member)));
+
+  assert.equal(await votingSvc.getPublicVotingPageData(slug, null), null);
+  assert.equal(await votingSvc.getPublicVotingPageData(slug, principalFor(outsider)), null);
+  assert.ok(await votingSvc.getPublicVotingPageData(slug, principalFor(member)));
+
+  // Non-public published event: hidden from outsiders, accessible to active members
+  await pool.query(
+    `UPDATE events SET status = 'published', settings = jsonb_set(settings, '{visibility,public}', 'false'::jsonb) WHERE id = $1::bigint`,
+    [ev.rows[0].id],
+  );
+  assert.equal(await jurySvc.getPublicResultsForEvent(slug, null), null);
+  assert.equal(await jurySvc.getPublicResultsForEvent(slug, principalFor(outsider)), null);
+  assert.ok(await jurySvc.getPublicResultsForEvent(slug, principalFor(member)));
 });
 
 test.after(async () => {

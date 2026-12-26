@@ -3,6 +3,7 @@ import { toJsonErrorResponse } from '@/lib/errors/http-error';
 import {
   getOrganizerVotingOverview,
   invalidatePublicVote,
+  reinstateVoterRight,
   saveVotingSettings,
 } from '@/lib/voting/voting-service';
 
@@ -39,6 +40,9 @@ export async function POST(request: Request, { params }: Context) {
     const { slug } = await params;
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const voteId = String(body?.voteId ?? '');
+    if (body?.action === 'reinstate') {
+      return Response.json(await reinstateVoterRight(principal, slug, voteId, body), { headers });
+    }
     return Response.json(await invalidatePublicVote(principal, slug, voteId, body), { headers });
   } catch (error) {
     return toJsonErrorResponse(error);

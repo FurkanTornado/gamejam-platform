@@ -66,7 +66,7 @@ export function PublicVotingPanel({
   if (loading) return <p className={styles.muted}>Oylama yükleniyor…</p>;
   if (!data) return <p className={styles.error}>{error || 'Etkinlik bulunamadı.'}</p>;
 
-  const { settings, games, myVote, resultsPublished } = data;
+  const { settings, games, myVote, resultsPublished, votingBlocked } = data;
   const statusText = settings.isOpen
     ? 'Oylama açık'
     : settings.hasEnded
@@ -86,6 +86,11 @@ export function PublicVotingPanel({
             </span>
           )}
         </div>
+        {votingBlocked && (
+          <p className={styles.error} role="alert">
+            Geçersiz sayılan bir oy nedeniyle bu etkinlikteki oy hakkınız kapatıldı. İtirazınız varsa organizatör ile iletişime geçebilirsiniz.
+          </p>
+        )}
         {myVote && (
           <p className={styles.notice}>
             Mevcut oyunuz: <strong>{myVote.gameTitle}</strong>
@@ -146,7 +151,7 @@ export function PublicVotingPanel({
                     <Link className={styles.btnSecondary} href={`/games/${game.slug}`}>
                       İncele
                     </Link>
-                    {authenticated && settings.isOpen && !game.isOwnTeam && (
+                    {authenticated && settings.isOpen && !game.isOwnTeam && !votingBlocked && (
                       <button
                         type="button"
                         className={selected ? styles.btnSecondary : styles.btnPrimary}

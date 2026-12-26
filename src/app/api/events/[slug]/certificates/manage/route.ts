@@ -2,6 +2,7 @@ import { requireAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { AppError } from '@/lib/errors/app-error';
 import { toJsonErrorResponse } from '@/lib/errors/http-error';
 import {
+  bulkRevokeMismatchedAwardCertificates,
   getOrganizerCertificatesOverview,
   issueCertificates,
   revokeCertificate,
@@ -45,6 +46,9 @@ export async function POST(request: Request, { params }: Context) {
     }
     if (body.action === 'revoke') {
       return Response.json(await revokeCertificate(principal, slug, body), { headers });
+    }
+    if (body.action === 'revoke_mismatched_awards') {
+      return Response.json(await bulkRevokeMismatchedAwardCertificates(principal, slug, body), { headers });
     }
     if (body.action === 'issue') {
       return Response.json(await issueCertificates(principal, slug, body), { status: 201, headers });
