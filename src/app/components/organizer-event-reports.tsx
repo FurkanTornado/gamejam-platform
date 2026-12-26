@@ -2,7 +2,7 @@ import styles from './organizer-reports.module.css';
 import type { CSSProperties } from 'react';
 import { PrintReportButton } from '@/app/components/print-report-button';
 import { formatKurusTr } from '@/lib/budget/budget-types';
-import type { getEventReport } from '@/lib/reports/reports-service';
+import { formatReportPercent, type getEventReport } from '@/lib/reports/reports-service';
 
 type Report = Awaited<ReturnType<typeof getEventReport>>;
 
@@ -56,8 +56,8 @@ function BreakdownTable({ title, rows }: { title: string; rows: Array<{ label: s
   );
 }
 
-export function ValueBars({ title, rows }: { title: string; rows: Array<{ label: string; value: string; weight: number }> }) {
-  const max = Math.max(1, ...rows.map((row) => Math.abs(row.weight)));
+export function ValueBars({ title, rows, maxValue }: { title: string; rows: Array<{ label: string; value: string; weight: number }>; maxValue?: number }) {
+  const max = maxValue ?? Math.max(1, ...rows.map((row) => Math.abs(row.weight)));
   return (
     <div className="reportBreakdown">
       <h3>{title}</h3>
@@ -66,7 +66,7 @@ export function ValueBars({ title, rows }: { title: string; rows: Array<{ label:
           <thead><tr><th scope="col">Gösterge</th><th scope="col">Değer</th><th scope="col">Dağılım</th></tr></thead>
           <tbody>{rows.map((row) => <tr key={row.label}>
             <th scope="row">{row.label}</th><td>{row.value}</td>
-            <td><div className="reportBar" aria-hidden="true"><span style={{ '--bar-width': String((Math.abs(row.weight) / max) * 100) + '%' } as CSSProperties} /></div></td>
+            <td><div className="reportBar" aria-hidden="true"><span style={{ '--bar-width': String(Math.min((Math.abs(row.weight) / max) * 100, 100)) + '%' } as CSSProperties} /></div></td>
           </tr>)}</tbody>
         </table></div>
       )}
@@ -76,7 +76,7 @@ export function ValueBars({ title, rows }: { title: string; rows: Array<{ label:
 
 function CsvLink({ slug, section, query }: { slug: string; section: string; query: string }) {
   const suffix = query ? '&' + query : '';
-  return <a className="button button-secondary" href={'/api/organizer/events/' + encodeURIComponent(slug) + '/reports/export?section=' + section + suffix}>CSV indir</a>;
+  return <a className="btn btn-ghost noPrint" href={'/api/organizer/events/' + encodeURIComponent(slug) + '/reports/export?section=' + section + suffix}>CSV indir</a>;
 }
 
 export function OrganizerEventReports({ report }: { report: Report }) {
@@ -86,7 +86,7 @@ export function OrganizerEventReports({ report }: { report: Report }) {
     count: row.count,
   }));
   const applicationRate = report.applications.total
-    ? String(Math.round((report.applications.accepted / report.applications.total) * 10000) / 100) + '%'
+    ? '%' + formatReportPercent(Math.round((report.applications.accepted / report.applications.total) * 10000) / 100)
     : '—';
 
   return (
@@ -110,7 +110,7 @@ export function OrganizerEventReports({ report }: { report: Report }) {
         <label>Bölüm<select name="department" defaultValue={report.filters.department ?? ''}><option value="">Tüm bölümler</option>{report.options.departments.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
         <label>Sınıf<select name="classYear" defaultValue={report.filters.classYear === null ? '' : String(report.filters.classYear)}><option value="">Tüm sınıflar</option>{report.options.classYears.map((value) => <option key={value} value={value}>{value === 0 ? 'Hazırlık' : String(value) + '. sınıf'}</option>)}</select></label>
         <label>Başvuru kategorisi<select name="category" defaultValue={report.filters.category ?? ''}><option value="">Tüm kategoriler</option>{report.options.categories.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-        <div className="reportActions"><button className="button button-primary" type="submit">Süz</button><a className="button button-secondary" href={'/organizer/events/' + encodeURIComponent(report.event.slug) + '/reports'}>Temizle</a></div>
+        <div className="reportActions"><button className="btn btn-primary" type="submit">Süz</button><a className="btn btn-ghost" href={'/organizer/events/' + encodeURIComponent(report.event.slug) + '/reports'}>Temizle</a></div>
       </form>
 
       <section className="reportSection" aria-labelledby="applications-heading">
@@ -132,16 +132,24 @@ export function OrganizerEventReports({ report }: { report: Report }) {
           { label: 'Geç kaldı', value: report.training.late },
           { label: 'Mazeretli', value: report.training.excused },
           { label: 'Gelmedi', value: report.training.absent },
-          { label: 'Toplam devam oranı', value: report.training.attendanceRate === null ? '—' : String(report.training.attendanceRate) + '%' },
+          { label: 'Toplam devam oranı', value: report.training.attendanceRate === null ? '—' : '%' + formatReportPercent(report.training.attendanceRate) },
           { label: 'Planlanan saat', value: (report.training.plannedMinutes / 60).toFixed(2).replace('.', ',') },
           { label: 'Yoklaması alınan oturum saati', value: (report.training.realizedMinutes / 60).toFixed(2).replace('.', ',') },
         ]} />
-        <p className="reportNote">Şemada ayrı gerçekleşen süre alanı yok. Gerçekleşen saat, en az bir yoklama kaydı bulunan oturumların planlı süresidir.</p>
-        <ValueBars title="Oturum başına katılan ve geç kalan" rows={report.training.sessions.map((row) => ({ label: row.title, value: String(row.present + row.late) + ' / ' + String(row.present + row.late + row.absent), weight: row.present + row.late }))} />
+        <p className="reportNote">Gerçekleşen saat, yoklaması alınan oturumların planlanan süresidir.</p>
+        <ValueBars title="Oturum başına katılan ve geç kalan" maxValue={100} rows={report.training.sessions.map((row) => {
+          const attendanceCount = row.present + row.late;
+          const countedAttendance = attendanceCount + row.absent;
+          return {
+            label: row.title,
+            value: String(attendanceCount) + ' / ' + String(countedAttendance),
+            weight: countedAttendance === 0 ? 0 : (attendanceCount / countedAttendance) * 100,
+          };
+        })} />
         {report.training.sessions.length === 0 ? <p className="reportEmpty">Bu süzgeçte eğitim oturumu yok.</p> : (
           <div className="reportTableWrap"><table>
             <thead><tr><th scope="col">Oturum</th><th scope="col">Tarih</th><th scope="col">Katıldı</th><th scope="col">Geç kaldı</th><th scope="col">Mazeretli</th><th scope="col">Gelmedi</th><th scope="col">Devam oranı</th><th scope="col">Planlı saat</th></tr></thead>
-            <tbody>{report.training.sessions.map((row) => <tr key={row.title + '-' + row.startsAt}><th scope="row">{row.title}</th><td>{new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' }).format(new Date(row.startsAt))}</td><td>{row.present}</td><td>{row.late}</td><td>{row.excused}</td><td>{row.absent}</td><td>{row.attendanceRate === null ? '—' : String(row.attendanceRate) + '%'}</td><td>{(row.plannedMinutes / 60).toFixed(2).replace('.', ',')}</td></tr>)}</tbody>
+            <tbody>{report.training.sessions.map((row) => <tr key={row.title + '-' + row.startsAt}><th scope="row">{row.title}</th><td>{new Intl.DateTimeFormat('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' }).format(new Date(row.startsAt))}</td><td>{row.present}</td><td>{row.late}</td><td>{row.excused}</td><td>{row.absent}</td><td>{row.attendanceRate === null ? '—' : '%' + formatReportPercent(row.attendanceRate)}</td><td>{(row.plannedMinutes / 60).toFixed(2).replace('.', ',')}</td></tr>)}</tbody>
           </table></div>
         )}
       </section>

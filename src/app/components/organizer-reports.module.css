@@ -177,15 +177,24 @@
   .scope :global(.reportActions) {
     display: none !important;
   }
-  :global(body):has(.scope) :global(.header),
-  :global(body):has(.scope) :global(.skip-link) {
+  :global(body):has(.scope) > :global(header),
+  :global(body):has(.scope) > :global(nav),
+  :global(body):has(.scope) > :global(.skip-link) {
     display: none !important;
+  }
+  :global(body):has(.scope),
+  :global(body):has(.scope) > :global(main) {
+    color: #111 !important;
+    background: #fff !important;
   }
   .scope :global(.reportPage) {
     display: block;
     padding: 0;
     color: #111;
     background: #fff;
+  }
+  .scope :global(.reportPage) * {
+    color: #111;
   }
   .scope :global(.reportHeading) {
     break-inside: avoid;
@@ -203,6 +212,14 @@
   .scope :global(.reportSectionHeading) {
     break-after: avoid;
     page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .scope :global(.reportSummary) {
+    break-after: avoid;
+    page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .scope :global(.reportTableWrap) {
     overflow: visible;
@@ -223,7 +240,10 @@
   }
   .scope :global(.reportMetric),
   .scope :global(.reportEmpty) {
-    color: #111;
     background: #f2f2f2;
+  }
+  .scope :global(.reportTableWrap) th,
+  .scope :global(.reportTableWrap) td {
+    border-color: #bbb;
   }
 }

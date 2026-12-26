@@ -28,6 +28,20 @@ const STATUS_LABELS: Record<string, string> = {
   rejected: 'Reddedildi',
   withdrawn: 'Geri çekildi',
 };
+const BREAKDOWN_LABELS: Record<string, string> = {
+  faculty: 'Fakülte',
+  department: 'Bölüm',
+  classYear: 'Sınıf',
+  category: 'Kategori',
+};
+const PERCENT_FORMATTER = new Intl.NumberFormat('tr-TR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatReportPercent(value: number): string {
+  return PERCENT_FORMATTER.format(value);
+}
 
 function readOne(input: SearchInput, key: string): string | null {
   const value = input instanceof URLSearchParams ? input.getAll(key) : input[key];
@@ -141,16 +155,17 @@ function sectionRows(report: Awaited<ReturnType<typeof getEventReport>>, section
       rows.push(['Durum', 'Sayı']);
       for (const row of report.applications.statuses) rows.push([STATUS_LABELS[row.status] ?? 'Diğer', row.count]);
       for (const [title, values] of Object.entries(report.applications.breakdowns)) {
-        rows.push([title, 'Kırılım', 'Sayı']);
-        for (const value of values) rows.push([title, value.label, value.count]);
+        const label = BREAKDOWN_LABELS[title] ?? title;
+        rows.push([label, 'Kırılım', 'Sayı']);
+        for (const value of values) rows.push([label, value.label, value.count]);
       }
       return rows;
     case 'training':
-      rows.push(['Katılım oranı (%)', report.training.attendanceRate ?? '—']);
+      rows.push(['Katılım oranı (%)', report.training.attendanceRate === null ? '—' : formatReportPercent(report.training.attendanceRate)]);
       rows.push(['Katıldı', report.training.present], ['Geç kaldı', report.training.late], ['Mazeretli', report.training.excused], ['Gelmedi', report.training.absent]);
       rows.push(['Planlanan dakika', report.training.plannedMinutes], ['Yoklaması alınan oturumların planlanan dakikası', report.training.realizedMinutes]);
       rows.push(['Oturum', 'Tarih', 'Katıldı', 'Geç kaldı', 'Mazeretli', 'Gelmedi', 'Katılım (%)']);
-      for (const row of report.training.sessions) rows.push([row.title, formatReportDate(row.startsAt), row.present, row.late, row.excused, row.absent, row.attendanceRate ?? '—']);
+      for (const row of report.training.sessions) rows.push([row.title, formatReportDate(row.startsAt), row.present, row.late, row.excused, row.absent, row.attendanceRate === null ? '—' : formatReportPercent(row.attendanceRate)]);
       return rows;
     case 'payouts':
       rows.push(['Bekleyen (TL)', report.payouts.pendingCents], ['Onaylanan (TL)', report.payouts.approvedCents], ['Ödenen (TL)', report.payouts.paidCents]);
@@ -260,8 +275,8 @@ export async function exportComparisonCsv(principal: AuthenticatedPrincipal, inp
       row.name,
       row.year,
       row.applications,
-      row.applications ? Math.round((row.accepted / row.applications) * 10000) / 100 : '—',
-      row.attendance_rate ?? '—',
+      row.applications ? formatReportPercent(Math.round((row.accepted / row.applications) * 10000) / 100) : '—',
+      row.attendance_rate === null ? '—' : formatReportPercent(row.attendance_rate),
       (row.training_minutes / 60).toFixed(2).replace('.', ','),
       row.team_count,
       row.submitted_team_count,
@@ -269,5 +284,5 @@ export async function exportComparisonCsv(principal: AuthenticatedPrincipal, inp
       row.expense_cents,
     ]),
   ];
-  return csvDocument(rows, (_rowIndex, columnIndex) => columnIndex === 8 || columnIndex === 9);
+  return csvDocument(rows, (rowIndex, columnIndex) => rowIndex > 0 && (columnIndex === 8 || columnIndex === 9));
 }

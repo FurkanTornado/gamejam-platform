@@ -2,7 +2,7 @@
 
 export function PrintReportButton() {
   return (
-    <button type="button" className="button button-secondary" onClick={() => window.print()}>
+    <button type="button" className="btn btn-ghost" onClick={() => window.print()}>
       Yazdır / PDF
     </button>
   );

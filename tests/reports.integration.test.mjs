@@ -184,6 +184,8 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   await addAttendance(trainingOneId, applicants[2], membershipIds[2], 'excused', 'Sentetik mazeret');
   await addAttendance(trainingOneId, applicants[3], membershipIds[3], 'absent');
   await addAttendance(trainingTwoId, applicants[0], membershipIds[0], 'present');
+  await addAttendance(trainingTwoId, applicants[1], membershipIds[1], 'present');
+  await addAttendance(trainingTwoId, applicants[2], membershipIds[2], 'absent');
   await addAttendance(cancelledTrainingId, applicants[3], membershipIds[3], 'absent');
 
   const payoutStatuses = ['pending', 'approved', 'paid'];
@@ -282,11 +284,11 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   assert.equal(report.applications.waitlisted, 1);
   assert.equal(report.applications.repeats, 1);
   assert.equal(report.applications.statuses.length, 7);
-  assert.equal(report.training.present, 2);
+  assert.equal(report.training.present, 3);
   assert.equal(report.training.late, 1);
   assert.equal(report.training.excused, 1);
-  assert.equal(report.training.absent, 1);
-  assert.equal(report.training.attendanceRate, 75);
+  assert.equal(report.training.absent, 2);
+  assert.equal(report.training.attendanceRate, 66.67);
   assert.equal(report.training.plannedMinutes, 180);
   assert.equal(report.training.realizedMinutes, 180);
   assert.equal(report.training.sessions.length, 2);
@@ -317,9 +319,22 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   );
   assert.equal(departmentClassFilter.applications.total, 1);
 
-  const csv = await services.reports.exportEventReportCsv(org, slug, new URLSearchParams(), 'applications');
+  const eventCsvBySection = {};
+  for (const section of ['applications', 'training', 'payouts', 'budget', 'games']) {
+    const exported = await services.reports.exportEventReportCsv(org, slug, new URLSearchParams(), section);
+    assert.ok(exported.startsWith('\uFEFF'), section + ' CSV has a UTF-8 BOM');
+    assert.equal(exported.includes('NaN'), false, section + ' CSV has no NaN cells');
+    eventCsvBySection[section] = exported;
+  }
+  const csv = eventCsvBySection.applications;
   assert.ok(csv.startsWith('\uFEFF'));
   assert.ok(csv.includes(';'));
+  for (const label of ['Fakülte', 'Bölüm', 'Sınıf', 'Kategori']) {
+    assert.ok(csv.includes('"' + label + '";"Kırılım";"Sayı"'), label + ' breakdown has a Turkish heading');
+  }
+  for (const label of ['faculty', 'department', 'classYear', 'category']) {
+    assert.equal(csv.includes('"' + label + '"'), false, label + ' key is not exported');
+  }
   assert.ok(csv.includes("'=SUM(1+1)"), 'formula-looking applicant category is prefixed');
   assert.equal(csv.includes('Özel Başvuran 1'), false);
   assert.equal(csv.includes('SYN1' + run), false);
@@ -331,9 +346,10 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
     'applications',
   );
   assert.ok(filteredCsv.includes('"Başvuru sayısı";"1"'), 'CSV applies the same URL filter as the screen');
-  const budgetCsv = await services.reports.exportEventReportCsv(org, slug, new URLSearchParams(), 'budget');
+  const trainingCsv = eventCsvBySection.training;
+  assert.ok(trainingCsv.includes('"66,67"'), 'training rates use a Turkish decimal comma');
+  const budgetCsv = eventCsvBySection.budget;
   assert.ok(budgetCsv.includes('"-1199,50"'), 'negative TL amount remains a numeric CSV cell');
-  assert.equal(budgetCsv.includes('NaN'), false);
 
   const empty = await services.reports.getEventReport(org, emptySlug, new URLSearchParams());
   assert.equal(empty.applications.total, 0);
@@ -345,13 +361,17 @@ test('W06 management reports: exact synthetic totals, filters, access, privacy, 
   const comparison = await services.reports.getOrganizerComparison(org, new URLSearchParams('year=2026'));
   assert.deepEqual(comparison.rows.map((row) => row.slug), [slug]);
   assert.equal(comparison.rows[0].applications, 7);
-  assert.equal(comparison.rows[0].attendance_rate, 75);
+  assert.equal(comparison.rows[0].attendance_rate, 66.67);
   assert.equal(comparison.rows[0].training_minutes, 180);
   assert.equal(comparison.rows[0].team_count, 2);
   assert.equal(comparison.rows[0].submitted_team_count, 1);
   assert.equal(Number(comparison.rows[0].income_cents), 190050);
   assert.equal(Number(comparison.rows[0].expense_cents), 310000);
   assert.equal('event_id' in comparison.rows[0], false, 'internal event ID is not returned');
+  const comparisonCsv = await services.reports.exportComparisonCsv(org, new URLSearchParams('year=2026'));
+  assert.equal(comparisonCsv.includes('NaN'), false, 'comparison CSV headers are not sent through money formatting');
+  assert.ok(comparisonCsv.includes('"Gelir (TL)";"Gider (TL)"'), 'comparison CSV keeps its Turkish money headers');
+  assert.ok(comparisonCsv.includes('"66,67"'), 'comparison rates use a Turkish decimal comma');
 
   const admin = { ...org, userId: 'synthetic-system-admin-' + run, globalRoles: ['system_admin'], eventMemberships: [] };
   const adminComparison = await services.reports.getOrganizerComparison(admin, new URLSearchParams());
