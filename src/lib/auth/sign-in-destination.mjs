@@ -1,7 +1,7 @@
 const ORGANIZER_RETURN_TO = '/organizer/events';
 const APP_ORIGIN = 'http://gamejam.local';
 const EVENT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const APPLICANT_SECTIONS = new Set(['apply', 'participation', 'training', 'payouts']);
+const APPLICANT_SECTIONS = new Set(['apply', 'participation', 'training', 'payouts', 'team', 'support']);
 
 /**
  * Build a return target from a known sign-in context rather than a request URL.
@@ -9,7 +9,7 @@ const APPLICANT_SECTIONS = new Set(['apply', 'participation', 'training', 'payou
  *
  * @param {'organizer' | 'applicant'} [mode='organizer']
  * @param {string} [eventSlug]
- * @param {'apply' | 'participation' | 'training' | 'payouts'} [section='apply']
+ * @param {'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support'} [section='apply']
  */
 export function getSignInReturnTo(mode = 'organizer', eventSlug, section = 'apply') {
   if (mode !== 'applicant' || typeof eventSlug !== 'string' ||

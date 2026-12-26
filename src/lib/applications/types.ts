@@ -77,7 +77,7 @@ export const OUTBOX_MESSAGE_TYPES = [
   'application_updated',
   'student_status_reviewed',
   'selection_accepted', 'selection_rejected', 'selection_waitlisted', 'waitlist_invited',
-  'training_schedule_changed',
+  'training_schedule_changed', 'teams_finalized', 'team_membership_changed', 'jam_extended',
 ] as const;
 export type OutboxMessageType = (typeof OUTBOX_MESSAGE_TYPES)[number];
 

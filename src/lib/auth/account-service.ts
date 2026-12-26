@@ -8,10 +8,12 @@ import {
 } from '@/lib/auth/better-auth';
 import {
   consumeOneTimeTokenAtomic,
+  endActiveTeamMembershipForEventRole,
   insertAuditLog,
   insertOneTimeToken,
   listAuditLogsByEvent,
   listEventMembers,
+  lockEventForMembershipChange,
   revokeAllBetterAuthSessionsForUser,
   revokeEventMembership,
   updateCredentialAccountPasswordHash,
@@ -217,6 +219,7 @@ export async function assignEventRole(
   const client = await getDatabasePool().connect();
   try {
     await client.query('BEGIN');
+    await lockEventForMembershipChange(event.id, client);
     const exists = await userExistsById(normalizedTarget, client);
     if (!exists) {
       throw new AppError('NOT_FOUND', 'Hedef kullanıcı bulunamadı.');
@@ -282,6 +285,7 @@ export async function revokeEventRole(
   const client = await getDatabasePool().connect();
   try {
     await client.query('BEGIN');
+    await lockEventForMembershipChange(event.id, client);
     const revoked = await revokeEventMembership(
       {
         eventId: event.id,
@@ -292,6 +296,15 @@ export async function revokeEventRole(
     );
     if (!revoked) {
       throw new AppError('NOT_FOUND', 'Aktif etkinlik üyeliği bulunamadı.');
+    }
+    if (roleCode === 'participant') {
+      await endActiveTeamMembershipForEventRole(
+        event.id,
+        normalizedTarget,
+        principal.userId,
+        'Etkinlik katılımcı üyeliği iptal edildi.',
+        client,
+      );
     }
 
     await insertAuditLog(
