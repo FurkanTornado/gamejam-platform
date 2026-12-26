@@ -1,6 +1,6 @@
 import { getDatabasePool } from '@/lib/db/pool';
 
-export type ArchiveGame = { slug: string; title: string; shortDescription: string };
+export type ArchiveGame = { slug: string; title: string; shortDescription: string; isDemo: boolean };
 export type ArchiveTrainingSession = { title: string; startsAt: string };
 export type ArchiveStats = { participantCount: number; teamCount: number; gameCount: number };
 
@@ -26,7 +26,7 @@ export async function getArchiveStats(eventId: string): Promise<ArchiveStats> {
        (SELECT count(*)::int FROM event_teams t
         WHERE t.event_id = $1::bigint AND t.active) AS "teamCount",
        (SELECT count(*)::int FROM event_games g
-        WHERE g.event_id = $1::bigint AND NOT g.is_demo AND g.published_version_id IS NOT NULL) AS "gameCount"`,
+        WHERE g.event_id = $1::bigint AND g.published_version_id IS NOT NULL) AS "gameCount"`,
     [eventId],
   );
   return result.rows[0] ?? { participantCount: 0, teamCount: 0, gameCount: 0 };
@@ -47,10 +47,11 @@ export async function listArchiveGames(eventId: string): Promise<ArchiveGame[]> 
   const result = await getDatabasePool().query<ArchiveGame>(
     `SELECT g.slug,
             COALESCE(NULLIF(v.snapshot->>'title', ''), 'İsimsiz oyun') AS title,
-            COALESCE(v.snapshot->>'shortDescription', '') AS "shortDescription"
+            COALESCE(v.snapshot->>'shortDescription', '') AS "shortDescription",
+            g.is_demo AS "isDemo"
      FROM event_games g
      JOIN event_game_versions v ON v.event_id = g.event_id AND v.id = g.published_version_id
-     WHERE g.event_id = $1::bigint AND NOT g.is_demo AND g.published_version_id IS NOT NULL
+     WHERE g.event_id = $1::bigint AND g.published_version_id IS NOT NULL
      ORDER BY lower(COALESCE(NULLIF(v.snapshot->>'title', ''), 'İsimsiz oyun')), g.id`,
     [eventId],
   );

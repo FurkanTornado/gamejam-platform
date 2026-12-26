@@ -33,19 +33,23 @@ export default async function EventDetailPage({ params }: EventDetailPageProps) 
   ]);
   if (event.status === 'archived' && !archiveDetails) notFound();
   return (
-    <>
-      <EventExperience event={event} publicSponsors={publicSponsors} archiveDetails={archiveDetails ?? undefined} />
-      <nav className={styles.inlineActionBar} aria-label="Etkinlik bağlantıları">
-        <Link className={styles.btnSecondary} href={`/events/${event.slug}/vote`}>
-          Halk oylaması
-        </Link>
-        <Link className={styles.btnSecondary} href={`/events/${event.slug}/results`}>
-          Sonuçlar
-        </Link>
-        <Link className={styles.btnSecondary} href={`/events/${event.slug}/certificates`}>
-          Belgelerim
-        </Link>
-      </nav>
-    </>
+    <EventExperience
+      event={event}
+      publicSponsors={publicSponsors}
+      archiveDetails={archiveDetails ?? undefined}
+      footerActions={(
+        <nav className={styles.inlineActionBar} aria-label="Etkinlik bağlantıları">
+          <Link className={styles.btnSecondary} href={`/events/${event.slug}/vote`}>
+            Halk oylaması
+          </Link>
+          <Link className={styles.btnSecondary} href={`/events/${event.slug}/results`}>
+            Sonuçlar
+          </Link>
+          <Link className={styles.btnSecondary} href={`/events/${event.slug}/certificates`}>
+            Belgelerim
+          </Link>
+        </nav>
+      )}
+    />
   );
 }

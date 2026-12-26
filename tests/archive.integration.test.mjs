@@ -37,6 +37,7 @@ function loadServices() {
     return {
       archive: require(join(root, 'src/lib/archive/archive-service.ts')),
       eventRepository: require(join(root, 'src/lib/events/event-repository.ts')),
+      eventTheme: require(join(root, 'src/app/components/event-theme.ts')),
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
     };
   } finally {
@@ -78,9 +79,12 @@ function cookieFrom(response) {
 
 test('archive list, immutable theme history, public archive counts, published-result and social privacy, HTML and RSC', async (t) => {
   const services = loadServices();
+  assert.equal(services.eventTheme.formatEventDateTr('2002-01-01'), '1 Ocak 2002', 'date-only values keep their calendar day across time zones');
   const pool = new Pool({ connectionString, max: 8 });
   const run = randomUUID().replaceAll('-', '').slice(0, 12);
   const archiveSlug = 'archive-synthetic-' + run;
+  const noResultSlug = 'archive-no-results-' + run;
+  const publishedSlug = 'published-links-' + run;
   const authorId = 'archive-author-' + run;
   const archiveEventIds = [];
   const childProcesses = [];
@@ -106,7 +110,7 @@ test('archive list, immutable theme history, public archive counts, published-re
        VALUES ($1, $2, $3, $4, make_date($3, 6, 21), $5, 'Sentetik salon', $6, $7)
        RETURNING id::text AS id`,
       [slug, name, year, 'Tamamlanmış ve ziyaretçi arşivinde gösterilen sentetik etkinlik.', status,
-        `PRIVATE_EVENT_EMAIL_${run}@synthetic.invalid`, `PRIVATE_RULE_TEXT_${run}`],
+        `PRIVATE_EVENT_EMAIL_${run}@synthetic.invalid`, 'Kurallar'],
     );
     const id = result.rows[0].id;
     archiveEventIds.push(id);
@@ -117,6 +121,21 @@ test('archive list, immutable theme history, public archive counts, published-re
   }
 
   const eventId = await addEvent(archiveSlug, `İzmir Işık Arşivi ${run}`, 2025);
+  await addEvent(noResultSlug, `Sonuçsuz Arşiv ${run}`, 2025);
+  await addEvent(publishedSlug, `Yayındaki Etkinlik ${run}`, 2026, { status: 'published' });
+  const archiveSettings = {
+    stages: [{ name: `Sentetik Aşama ${run}`, startDate: '2025-06-01', endDate: '2025-06-02' }],
+    categories: [{ name: `Sentetik Kategori ${run}`, capacity: 24 }],
+    calendar: [{ label: `Sentetik Takvim ${run}`, date: '2025-06-03', details: 'Sentetik ayrıntı' }],
+    sponsors: [{ name: `Sentetik Destekçi ${run}`, logoPath: '', website: '' }],
+    instructors: [{ name: `PRIVATE_HIDDEN_INSTRUCTOR_${run}`, role: 'Eğitmen', bio: '' }],
+    organizers: [{ name: `Sentetik Organizatör ${run}`, role: 'Organizatör', bio: '' }],
+    faqs: [{ question: `Sentetik Soru ${run}`, answer: `Sentetik Yanıt ${run}` }],
+    visibility: { public: true, showSponsors: true, showInstructors: false, showOrganizers: true, showCountdown: true },
+  };
+  await pool.query(`UPDATE events SET rules = $2, settings = $3::jsonb WHERE id = $1::bigint`, [
+    eventId, `SYNTHETIC_PUBLIC_RULE_${run}`, JSON.stringify(archiveSettings),
+  ]);
   const pageSlugs = [];
   for (let index = 0; index < 13; index += 1) {
     const slug = `archive-page-${run}-${index}`;
@@ -245,6 +264,16 @@ test('archive list, immutable theme history, public archive counts, published-re
     [eventId, gameId, participant.userId, 'archive-game-sub-' + run, JSON.stringify({ title: 'Arşiv Oyunu', shortDescription: 'Yayımlanan sentetik oyun.' })],
   )).rows[0].id;
   await pool.query(`UPDATE event_games SET pinned_version_id = $2::bigint, published_version_id = $2::bigint, published_at = clock_timestamp() WHERE id = $1::bigint`, [gameId, versionId]);
+  const demoGameId = (await pool.query(
+    `INSERT INTO event_games (event_id, slug, is_demo) VALUES ($1::bigint, $2, true) RETURNING id::text AS id`,
+    [eventId, `archive-demo-game-${run}`],
+  )).rows[0].id;
+  const demoVersionId = (await pool.query(
+    `INSERT INTO event_game_versions (event_id, game_id, version_number, submitted_by, submission_key, snapshot)
+     VALUES ($1::bigint, $2::bigint, 1, $3, $4, $5::jsonb) RETURNING id::text AS id`,
+    [eventId, demoGameId, participant.userId, 'archive-demo-sub-' + run, JSON.stringify({ title: `Sentetik Demo Oyunu ${run}`, shortDescription: 'Yayımlanan sentetik demo.' })],
+  )).rows[0].id;
+  await pool.query(`UPDATE event_games SET pinned_version_id = $2::bigint, published_version_id = $2::bigint, published_at = clock_timestamp() WHERE id = $1::bigint`, [demoGameId, demoVersionId]);
   await pool.query(
     `INSERT INTO training_sessions (event_id, title, starts_at, location, planned_minutes, created_by)
      VALUES ($1::bigint, 'Arşiv Eğitimi', '2025-06-10 10:00:00+03', 'Sentetik salon', 60, $2)`,
@@ -313,7 +342,7 @@ test('archive list, immutable theme history, public archive counts, published-re
     `SELECT
       (SELECT count(DISTINCT user_id)::int FROM event_memberships WHERE event_id = $1::bigint AND role_code = 'participant' AND status = 'active') AS participants,
       (SELECT count(*)::int FROM event_teams WHERE event_id = $1::bigint AND active) AS teams,
-      (SELECT count(*)::int FROM event_games WHERE event_id = $1::bigint AND NOT is_demo AND published_version_id IS NOT NULL) AS games`,
+      (SELECT count(*)::int FROM event_games WHERE event_id = $1::bigint AND published_version_id IS NOT NULL) AS games`,
     [eventId],
   );
   assert.deepEqual(details.stats, {
@@ -322,7 +351,9 @@ test('archive list, immutable theme history, public archive counts, published-re
     gameCount: dbCounts.rows[0].games,
   });
   assert.deepEqual(details.teams, ['Arşiv Takımı']);
-  assert.deepEqual(details.games.map((game) => game.title), ['Arşiv Oyunu']);
+  assert.deepEqual(details.games.map((game) => game.title), ['Arşiv Oyunu', `Sentetik Demo Oyunu ${run}`]);
+  assert.equal(details.stats.gameCount, 2, 'published demo games are included in archive totals');
+  assert.equal(details.games.find((game) => game.isDemo)?.slug, `archive-demo-game-${run}`);
   assert.deepEqual(details.training.map((session) => session.title), ['Arşiv Eğitimi']);
   assert.deepEqual(details.jury, ['Sentetik juri']);
   assert.equal(details.photos.length, 12, 'archive photo gallery is capped at twelve');
@@ -335,11 +366,12 @@ test('archive list, immutable theme history, public archive counts, published-re
   const htmlResponse = await fetch(`${baseUrl}/events/${archiveSlug}`);
   assert.equal(htmlResponse.status, 200);
   const html = await htmlResponse.text();
+  const mainHtml = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
   const rscResponse = await fetch(`${baseUrl}/events/${archiveSlug}`, { headers: { RSC: '1' } });
   assert.equal(rscResponse.status, 200);
   const rsc = await rscResponse.text();
   const privateTokens = [
-    `PRIVATE_EVENT_EMAIL_${run}`, `PRIVATE_RULE_TEXT_${run}`, `PRIVATE_FULL_NAME_${run}`,
+    `PRIVATE_EVENT_EMAIL_${run}`, `PRIVATE_HIDDEN_INSTRUCTOR_${run}`, `PRIVATE_FULL_NAME_${run}`,
     `PRIV${run}`, '+905551234567', participant.email, `participant${run}@baun.edu.tr`, `PRIVATE_JURY_NOTE_${run}`,
     `PRIVATE_UNPUBLISHED_RESULT_${run}`, `PRIVATE_HIDDEN_POST_${run}`, hiddenPhotoId,
   ];
@@ -356,5 +388,35 @@ test('archive list, immutable theme history, public archive counts, published-re
   assert.match(html, /Arşiv Takımı/);
   assert.match(html, /Jüri üyeleri/);
   assert.match(html, /Eğitim programı/);
+  assert.match(html, new RegExp(`SYNTHETIC_PUBLIC_RULE_${run}`));
+  assert.match(html, new RegExp(`Sentetik Aşama ${run}`));
+  assert.match(html, new RegExp(`Sentetik Kategori ${run}`));
+  assert.match(html, new RegExp(`Sentetik Takvim ${run}`));
+  assert.match(html, new RegExp(`Sentetik Soru ${run}`));
+  assert.match(html, new RegExp(`Sentetik Yanıt ${run}`));
+  assert.match(html, new RegExp(`Sentetik Demo Oyunu ${run}`));
+  assert.match(html, /· Demo/);
+  assert.match(html, new RegExp(`Sentetik Organizatör ${run}`));
+  assert.match(html, new RegExp(`Sentetik Destekçi ${run}`));
+  assert.equal(mainHtml.split(`Sentetik Organizatör ${run}`).length - 1, 1, 'archive common organizer section renders once');
+  assert.equal(mainHtml.split(`Sentetik Destekçi ${run}`).length - 1, 1, 'archive common sponsor section renders once');
+  assert.equal(html.includes(`PRIVATE_EVENT_EMAIL_${run}`), false, 'archive HTML excludes event contact email');
   assert.equal(html.includes(hiddenPhotoId), false);
+
+  function assertActionsAreInsideMain(pageHtml, label) {
+    const mainStart = pageHtml.indexOf('<main');
+    const mainEnd = pageHtml.indexOf('</main>', mainStart);
+    const actions = pageHtml.indexOf('aria-label="Etkinlik bağlantıları"');
+    const footer = pageHtml.indexOf('<footer', mainEnd);
+    assert.ok(mainStart >= 0 && mainEnd > mainStart, `${label} has a main element`);
+    assert.ok(actions > mainStart && actions < mainEnd, `${label} links are at the end of main content`);
+    assert.ok(footer > mainEnd, `${label} links are above the footer`);
+  }
+
+  assertActionsAreInsideMain(html, 'archive event');
+  const noResultsHtml = await (await fetch(`${baseUrl}/events/${noResultSlug}`)).text();
+  assert.doesNotMatch(noResultsHtml, /Jüri ve sonuçlar|Sonuçlar henüz yayımlanmadı/, 'archives without published results omit the empty results section');
+  assertActionsAreInsideMain(noResultsHtml, 'archive without results');
+  const publishedHtml = await (await fetch(`${baseUrl}/events/${publishedSlug}`)).text();
+  assertActionsAreInsideMain(publishedHtml, 'published event');
 });
