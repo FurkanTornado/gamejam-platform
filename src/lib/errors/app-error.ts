@@ -9,6 +9,7 @@ export type AppErrorCode =
   | 'INVALID_TOKEN'
   | 'CONFLICT'
   | 'PAYLOAD_TOO_LARGE'
+  | 'RATE_LIMITED'
   | 'INTERNAL';
 
 export class AppError extends Error {

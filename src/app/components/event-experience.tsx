@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { PublicSponsorRecord } from '@/lib/budget/budget-types';
 import type { GameJamEvent } from '@/lib/events/event';
 import { EventArtwork } from '@/app/components/event-artwork';
 import { EventCountdown } from '@/app/components/event-countdown';
@@ -11,6 +12,7 @@ import styles from '@/app/components/event-experience.module.css';
 type Props = {
   event: GameJamEvent;
   preview?: boolean;
+  publicSponsors?: PublicSponsorRecord[];
 };
 
 function formatMaybeDate(value: string): string {
@@ -20,7 +22,7 @@ function formatMaybeDate(value: string): string {
   return value;
 }
 
-export function EventExperience({ event, preview = false }: Props) {
+export function EventExperience({ event, preview = false, publicSponsors = [] }: Props) {
   const archived = event.status === 'archived';
   const themeVars = buildEventThemeVars(event.theme);
   const dateLabel = formatEventDateTr(event.eventDate);
@@ -47,7 +49,8 @@ export function EventExperience({ event, preview = false }: Props) {
   const hasInstructors =
     event.settings.visibility.showInstructors && event.settings.instructors.length > 0;
   const hasSponsors =
-    event.settings.visibility.showSponsors && event.settings.sponsors.length > 0;
+    (event.settings.visibility.showSponsors && event.settings.sponsors.length > 0) ||
+    publicSponsors.length > 0;
   const hasFaqs = event.settings.faqs.length > 0;
   const hasSections =
     Boolean(event.rules) ||
@@ -127,6 +130,12 @@ export function EventExperience({ event, preview = false }: Props) {
                   <div className={styles.actions}>
                     <Link className={styles.primaryCta} href={`/events/${event.slug}/apply`}>
                       Başvuru yap / Durum takibi <span aria-hidden="true">→</span>
+                    </Link>
+                    <Link className="btn btn-ghost" href={`/events/${event.slug}/social`}>
+                      Sosyal alan
+                    </Link>
+                    <Link className="btn btn-ghost" href={`/events/${event.slug}/announcements`}>
+                      Duyurular
                     </Link>
                   </div>
                 )}
@@ -252,16 +261,17 @@ export function EventExperience({ event, preview = false }: Props) {
                   <section aria-labelledby="section-sponsors">
                     <h2 id="section-sponsors" className={styles.sectionTitle}>Destekçiler</h2>
                     <div className={styles.sponsorGrid}>
-                      {event.settings.sponsors.map((sponsor, index) => (
-                        <article className={styles.sponsorItem} key={`${sponsor.name}-${index}`}>
-                          {sponsor.logoPath && (
-                            <img className={styles.sponsorLogo} src={sponsor.logoPath} alt="" />
+                      {publicSponsors.map((sponsor, index) => (
+                        <article className={styles.sponsorItem} key={`managed-${sponsor.name}-${index}`}>
+                          {sponsor.logoUrl && (
+                            <img className={styles.sponsorLogo} src={sponsor.logoUrl} alt="" loading="lazy" />
                           )}
                           <h3 className={styles.sponsorName}>{sponsor.name}</h3>
-                          {sponsor.website && /^https:\/\//i.test(sponsor.website) && (
+                          {sponsor.category && <p className={styles.personRole}>{sponsor.category}</p>}
+                          {sponsor.websiteUrl && /^https:\/\//i.test(sponsor.websiteUrl) && (
                             <a
                               className={styles.sponsorLink}
-                              href={sponsor.website}
+                              href={sponsor.websiteUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -270,6 +280,25 @@ export function EventExperience({ event, preview = false }: Props) {
                           )}
                         </article>
                       ))}
+                      {event.settings.visibility.showSponsors &&
+                        event.settings.sponsors.map((sponsor, index) => (
+                          <article className={styles.sponsorItem} key={`${sponsor.name}-${index}`}>
+                            {sponsor.logoPath && (
+                              <img className={styles.sponsorLogo} src={sponsor.logoPath} alt="" />
+                            )}
+                            <h3 className={styles.sponsorName}>{sponsor.name}</h3>
+                            {sponsor.website && /^https:\/\//i.test(sponsor.website) && (
+                              <a
+                                className={styles.sponsorLink}
+                                href={sponsor.website}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                Web sitesi <span aria-hidden="true">↗</span>
+                              </a>
+                            )}
+                          </article>
+                        ))}
                     </div>
                   </section>
                 </RevealOnScroll>

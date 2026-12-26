@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { getSignInReturnTo } from '@/lib/auth/sign-in-destination.mjs';
 import styles from '@/app/components/organizer-screens.module.css';
 
-type ApplicantSignInSection = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support';
+type ApplicantSignInSection = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support' | 'announcements' | 'social';
 
 type OrganizerSignInFormProps =
   | { mode?: 'organizer' }

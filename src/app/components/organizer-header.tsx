@@ -111,6 +111,21 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
             label: 'Oyun teslimleri',
             active: pathname === `${baseEventHref}/games`,
           },
+          {
+            href: `${baseEventHref}/announcements`,
+            label: 'Duyurular',
+            active: pathname === `${baseEventHref}/announcements`,
+          },
+          {
+            href: `${baseEventHref}/social`,
+            label: 'Sosyal alan',
+            active: pathname === `${baseEventHref}/social`,
+          },
+          {
+            href: `${baseEventHref}/budget`,
+            label: 'Sponsor ve bütçe',
+            active: pathname === `${baseEventHref}/budget`,
+          },
         ]
       : [];
 

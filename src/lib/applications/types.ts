@@ -78,6 +78,10 @@ export const OUTBOX_MESSAGE_TYPES = [
   'student_status_reviewed',
   'selection_accepted', 'selection_rejected', 'selection_waitlisted', 'waitlist_invited',
   'training_schedule_changed', 'teams_finalized', 'team_membership_changed', 'jam_extended',
+  'game_published', 'game_unpublished',
+  'event_announcement',
+  'reminder_application_deadline', 'reminder_participation_deadline',
+  'reminder_training_start', 'reminder_game_submission_deadline', 'reminder_jury_deadline',
 ] as const;
 export type OutboxMessageType = (typeof OUTBOX_MESSAGE_TYPES)[number];
 
@@ -87,6 +91,7 @@ export const OUTBOX_STATUSES = [
   'sent',
   'retry_scheduled',
   'failed',
+  'cancelled',
 ] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 

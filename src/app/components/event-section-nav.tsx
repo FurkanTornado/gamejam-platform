@@ -2,7 +2,15 @@ import Link from 'next/link';
 import type { AuthenticatedPrincipal, EventRoleCode } from '@/lib/auth/roles';
 import styles from '@/app/components/event-section-nav.module.css';
 
-export type EventSectionKey = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support';
+export type EventSectionKey =
+  | 'apply'
+  | 'participation'
+  | 'training'
+  | 'payouts'
+  | 'team'
+  | 'support'
+  | 'announcements'
+  | 'social';
 
 type EventSectionNavProps = {
   slug: string;
@@ -73,6 +81,10 @@ export function EventSectionNav({
   }
   if (canSeeSupport) {
     items.push({ key: 'support', href: `${baseHref}/support`, label: 'Destek' });
+  }
+  if (activeRoles.size > 0) {
+    items.push({ key: 'announcements', href: `${baseHref}/announcements`, label: 'Duyurular' });
+    items.push({ key: 'social', href: `${baseHref}/social`, label: 'Sosyal alan' });
   }
 
   if (items.length <= 1) return null;
