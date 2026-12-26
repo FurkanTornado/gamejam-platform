@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./team-jam.module.css";
 import { AnyRow, countdown, formatMissingInputs, json, kindLabels, localInput, post, roleLabels, statusLabels } from "./team-jam-ui";
+import { GameSubmissionPanel } from "./game-submission-panel";
 
 export function TeamWorkspacePanel({
   slug,
@@ -563,7 +564,7 @@ export function TeamWorkspacePanel({
           </div>
         )}
       </section>}
-      {workspace.team && <p className={styles.muted}>Oyun teslimi henüz açılmadı.</p>}
+      {workspace.team && !readOnly && <GameSubmissionPanel slug={slug} />}
     </div>
   );
 }

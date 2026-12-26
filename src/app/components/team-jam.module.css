@@ -314,6 +314,7 @@
   }
   .heading {
     align-items: flex-start;
+    flex-direction: column;
   }
   .heading h1 {
     font-size: 32px;
