@@ -9,6 +9,14 @@ export const kindLabels: Record<string, string> = {
   color: "Renk",
   sentence: "Cümle",
 };
+export function formatMissingInputs(items: AnyRow[]) {
+  return items
+    .map((item) => {
+      const label = (kindLabels[item.kind] ?? String(item.kind)).toLocaleLowerCase("tr-TR");
+      return `${item.count} ${label}`;
+    })
+    .join(", ");
+}
 export const statusLabels: Record<string, string> = {
   todo: "Yapılacak",
   doing: "Yapılıyor",

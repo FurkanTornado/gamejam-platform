@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import styles from "./team-jam.module.css";
-import { AnyRow, json, kindLabels, localInput, post, roleLabels, statusLabels } from "./team-jam-ui";
+import { AnyRow, formatMissingInputs, json, kindLabels, localInput, post, roleLabels, statusLabels } from "./team-jam-ui";
 
 export function TeamManagementPanel({
   slug,
@@ -670,7 +670,7 @@ export function TeamManagementPanel({
               )) : <p>Yanıt yok</p>}
               {response.missingInputs?.length > 0 && (
                 <p className={styles.error}>
-                  Eksik: {response.missingInputs.map((item: AnyRow) => `${kindLabels[item.kind]} (${item.count})`).join(", ")}
+                  Eksik: {formatMissingInputs(response.missingInputs)}
                 </p>
               )}
             </article>
@@ -679,7 +679,7 @@ export function TeamManagementPanel({
         {data.missing?.length > 0 && (
           <p className={styles.muted}>
             Eksik girdi verenler: {data.missing.map((person: AnyRow) =>
-              `${person.name} (${person.missingInputs.map((item: AnyRow) => `${kindLabels[item.kind]} ${item.count}`).join(", ")})`,
+              `${person.name} (${formatMissingInputs(person.missingInputs)})`,
             ).join(" · ")}
           </p>
         )}
