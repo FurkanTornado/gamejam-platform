@@ -16,6 +16,54 @@ import type {
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
+export async function fetchPayoutSummaryData(
+  db: Db,
+  eventId: string,
+  from: string | null = null,
+  to: string | null = null,
+) {
+  const result = await db.query<{
+    staff_name: string;
+    pending_cents: string;
+    approved_cents: string;
+    paid_cents: string;
+    total_cents: string;
+  }>(
+    `SELECT
+       person.name AS staff_name,
+       COALESCE(SUM(COALESCE(payout.amount_cents, ROUND(COALESCE(payout.actual_minutes, payout.planned_minutes)::numeric * COALESCE(payout.hourly_rate_cents, 0) / 60)::bigint)) FILTER (WHERE payout.status = 'pending'), 0)::text AS pending_cents,
+       COALESCE(SUM(COALESCE(payout.amount_cents, 0)) FILTER (WHERE payout.status = 'approved'), 0)::text AS approved_cents,
+       COALESCE(SUM(COALESCE(payout.amount_cents, 0)) FILTER (WHERE payout.status = 'paid'), 0)::text AS paid_cents,
+       COALESCE(SUM(CASE
+         WHEN payout.status = 'pending' THEN COALESCE(payout.amount_cents, ROUND(COALESCE(payout.actual_minutes, payout.planned_minutes)::numeric * COALESCE(payout.hourly_rate_cents, 0) / 60)::bigint)
+         WHEN payout.status IN ('approved', 'paid') THEN COALESCE(payout.amount_cents, 0)
+         ELSE 0
+       END), 0)::text AS total_cents
+     FROM instructor_payouts payout
+     JOIN training_sessions training ON training.event_id = payout.event_id AND training.id = payout.training_id
+     JOIN "user" person ON person.id = payout.staff_user_id
+     WHERE payout.event_id = $1::bigint
+       AND ($2::date IS NULL OR (training.starts_at AT TIME ZONE 'Europe/Istanbul')::date >= $2::date)
+       AND ($3::date IS NULL OR (training.starts_at AT TIME ZONE 'Europe/Istanbul')::date <= $3::date)
+     GROUP BY person.id, person.name
+     ORDER BY person.name`,
+    [eventId, from, to],
+  );
+  const instructors = result.rows.map((row) => ({
+    name: row.staff_name,
+    pendingCents: Number(row.pending_cents),
+    approvedCents: Number(row.approved_cents),
+    paidCents: Number(row.paid_cents),
+    totalCents: Number(row.total_cents),
+  }));
+  return {
+    pendingCents: instructors.reduce((sum, row) => sum + row.pendingCents, 0),
+    approvedCents: instructors.reduce((sum, row) => sum + row.approvedCents, 0),
+    paidCents: instructors.reduce((sum, row) => sum + row.paidCents, 0),
+    instructors,
+  };
+}
+
 /**
  * Strictly public sponsor projection for visitor event pages.
  * NEVER selects or returns cash amounts, in-kind descriptions/values, support types, or internal IDs.
@@ -220,25 +268,8 @@ export async function fetchBudgetDashboardData(
        ORDER BY (t.status = 'done') ASC, t.due_date ASC NULLS LAST, t.id DESC`,
       [eventId],
     ),
-    // Read instructor payout totals directly from instructor_payouts (single source of truth, never copied).
-    db.query<{
-      approvedCents: string;
-      paidCents: string;
-      pendingCents: string;
-    }>(
-      `SELECT
-         COALESCE(SUM(amount_cents) FILTER (WHERE status = 'approved'), 0)::text AS "approvedCents",
-         COALESCE(SUM(amount_cents) FILTER (WHERE status = 'paid'), 0)::text AS "paidCents",
-         COALESCE(
-           SUM(
-             COALESCE(amount_cents, ROUND(COALESCE(actual_minutes, planned_minutes)::numeric * COALESCE(hourly_rate_cents, 0) / 60)::bigint)
-           ) FILTER (WHERE status = 'pending'),
-           0
-         )::text AS "pendingCents"
-       FROM instructor_payouts
-       WHERE event_id = $1::bigint`,
-      [eventId],
-    ),
+    // Use the shared payout calculation so reports and budget reconcile to the same records.
+    fetchPayoutSummaryData(db, eventId),
     db.query<BudgetHistoryRecord>(
       `SELECT
          h.id::text AS id,
@@ -295,11 +326,10 @@ export async function fetchBudgetDashboardData(
     totalAmountCents: Number(r.totalAmountCents),
   }));
 
-  const payoutRow = payoutsRes.rows[0] ?? { approvedCents: '0', paidCents: '0', pendingCents: '0' };
-  const payoutApprovedCents = Number(payoutRow.approvedCents);
-  const payoutPaidCents = Number(payoutRow.paidCents);
+  const payoutApprovedCents = payoutsRes.approvedCents;
+  const payoutPaidCents = payoutsRes.paidCents;
   const payoutRecognizedCents = payoutApprovedCents + payoutPaidCents;
-  const payoutPendingCents = Number(payoutRow.pendingCents);
+  const payoutPendingCents = payoutsRes.pendingCents;
 
   const sponsorCashIncomeCents = sponsors.reduce((sum, s) => sum + s.cashAmountCents, 0);
   const sponsorInKindValueCents = sponsors.reduce((sum, s) => sum + s.inKindValueCents, 0);
