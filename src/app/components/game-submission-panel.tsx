@@ -10,11 +10,9 @@ type Row = Record<string, any>;
 type GameState = { draft: Row; draftRevision?: number; files: Row[]; versions: Row[]; members: Row[]; contest: Row };
 type ConflictState = {
   baseDraft: Row;
-  localDraft: Row;
   serverDraft: Row;
   serverRevision: number;
   availableFileIds: string[];
-  diffFields: string[];
 };
 
 class ApiError extends Error {
@@ -121,6 +119,9 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
   async function refresh(options?: { initializeDraft?: boolean }) {
     const value = await api(url);
     setState(value);
+    setConflict((current) =>
+      current ? { ...current, availableFileIds: (value.files ?? []).map((file: Row) => file.id) } : current,
+    );
     if (options?.initializeDraft || !initializedRef.current) {
       applyServerDraft(value.draft ?? draftDefaults(), Number(value.draftRevision ?? 0));
       setConflict(null);
@@ -129,7 +130,7 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
     return value;
   }
 
-  async function handleDraftConflict(localPayload: Row) {
+  async function handleDraftConflict() {
     const baseDraft = draftBaseRef.current;
     try {
       const latest = await api(url);
@@ -138,21 +139,17 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
       const serverRevision = Number(latest.draftRevision ?? 0);
       setConflict({
         baseDraft,
-        localDraft: localPayload,
         serverDraft,
         serverRevision,
         availableFileIds: (latest.files ?? []).map((file: Row) => file.id),
-        diffFields: differingFields(localPayload, serverDraft),
       });
     } catch {
       const serverDraft = state?.draft ?? draftDefaults();
       setConflict({
         baseDraft,
-        localDraft: localPayload,
         serverDraft,
         serverRevision: draftRevisionRef.current,
         availableFileIds: (state?.files ?? []).map((file: Row) => file.id),
-        diffFields: differingFields(localPayload, serverDraft),
       });
     }
     setError("Takım arkadaşın taslağı değiştirdi. Yazdığın bilgiler silinmedi.");
@@ -248,6 +245,9 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
         return;
       }
       const id = body.id as string;
+      setConflict((current) =>
+        current ? { ...current, availableFileIds: [...new Set([...current.availableFileIds, id])] } : current,
+      );
       setDraft((old) =>
         kind === "cover"
           ? { ...old, coverFileId: id }
@@ -296,7 +296,7 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
       await refresh();
     } catch (e) {
       if (isDraftConflictError(e)) {
-        await handleDraftConflict(payload);
+        await handleDraftConflict();
       } else {
         setError(e instanceof Error ? e.message : "İstek tamamlanamadı.");
       }
@@ -343,7 +343,7 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
       await refresh();
     } catch (e) {
       if (isDraftConflictError(e)) {
-        await handleDraftConflict(payload);
+        await handleDraftConflict();
       } else {
         setError(e instanceof Error ? e.message : "İstek tamamlanamadı.");
       }
@@ -354,8 +354,9 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
 
   function saveMergedConflict() {
     if (!conflict) return;
+    const localDraft = buildPayload();
     const mergedDraft = keepAvailableFileSelections(
-      mergeDraft(conflict.baseDraft, conflict.localDraft, conflict.serverDraft),
+      mergeDraft(conflict.baseDraft, localDraft, conflict.serverDraft),
       new Set(conflict.availableFileIds),
     );
     draftBaseRef.current = conflict.serverDraft;
@@ -389,6 +390,8 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
   }
 
   const files = state?.files ?? [];
+  const currentConflictDraft = conflict ? buildPayload() : null;
+  const conflictDiffFields = conflict && currentConflictDraft ? differingFields(currentConflictDraft, conflict.serverDraft) : [];
   const set = (name: string, value: string) => setDraft((old) => ({ ...old, [name]: value }));
   const mediaBase = `/api/events/${encodeURIComponent(slug)}/game/files`;
   const coverUrl = draft.coverFileId ? `${mediaBase}/${encodeURIComponent(draft.coverFileId)}` : undefined;
@@ -553,18 +556,18 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
         <div role="alert" className={styles.conflictBox}>
           <p className={styles.conflictTitle}>Takım arkadaşın taslağı değiştirdi.</p>
           <p className={styles.muted}>
-            {conflict.diffFields.length > 0
+            {conflictDiffFields.length > 0
               ? "Farklı alanların iki kaydını karşılaştırın."
               : "Taslak sürümü değişti. Yazdıkların korunuyor."}
           </p>
-          {conflict.diffFields.length > 0 && (
+          {conflictDiffFields.length > 0 && (
             <div className={styles.conflictValues}>
-              {conflict.diffFields.map((key) => (
+              {conflictDiffFields.map((key) => (
                 <div className={styles.conflictField} key={key}>
                   <strong>{DRAFT_FIELD_LABELS.find(([field]) => field === key)?.[1] ?? key}</strong>
                   <div>
                     <span>Sizinki</span>
-                    <p>{displayConflictValue(key, conflict.localDraft[key])}</p>
+                    <p>{displayConflictValue(key, currentConflictDraft?.[key])}</p>
                   </div>
                   <div>
                     <span>Güncel kayıt</span>
