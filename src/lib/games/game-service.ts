@@ -223,6 +223,16 @@ async function tx<T>(eventId: string, work: (client: PoolClient) => Promise<T>):
     return result;
   } catch (error) {
     await client.query("ROLLBACK");
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      "constraint" in error &&
+      error.code === "23505" &&
+      error.constraint === "event_game_zip_entries_casefold_unique"
+    ) {
+      throw new AppError("VALIDATION_ERROR", "ZIP içinde büyük/küçük harf farkıyla yinelenen dosya yolu var.");
+    }
     throw toAppError(error, "INTERNAL", "Oyun işlemi tamamlanamadı.");
   } finally {
     client.release();

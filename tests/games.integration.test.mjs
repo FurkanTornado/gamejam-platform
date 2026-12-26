@@ -251,6 +251,7 @@ function loadServices() {
       jam: require(join(root, "src/lib/jam/jam-service.ts")),
       gameFiles: require(join(root, "src/lib/games/game-files.ts")),
       gameZip: require(join(root, "src/lib/games/game-zip.ts")),
+      conflictMerge: require(join(root, "src/lib/forms/conflict-merge.ts")),
       contentRoute: require(join(root, "src/app/api/game-content/[versionId]/[...resource]/route.ts")),
       teamGameRoute: require(join(root, "src/app/api/events/[slug]/game/route.ts")),
       teamFilesRoute: require(join(root, "src/app/api/events/[slug]/game/files/route.ts")),
@@ -510,6 +511,25 @@ test("G03 ZIP formats: deflated stream, engine assets, macOS metadata ignore, .b
       /yinelenen dosya yolu/,
     );
 
+    const beforeGreekFiles = new Set(await readdir(process.env.GAME_STORAGE_DIR));
+    const beforeGreekRows = Number((await pool.query(
+      "SELECT count(*)::int AS count FROM event_game_files WHERE event_id = $1::bigint",
+      [fx.eventId],
+    )).rows[0].count);
+    const greekDuplicate = deflatedZip({ "index.html": "<p>ok</p>", "ΑΣ/a.txt": "one", "ασ/a.txt": "two" });
+    const greekError = await services.games.uploadTeamGameFile(
+      fx.participant,
+      fx.slug,
+      requestForBytes(greekDuplicate, "html5_zip", "greek-duplicate.zip"),
+    ).catch((error) => error);
+    assert.equal(greekError.code, "VALIDATION_ERROR");
+    assert.match(greekError.message, /yinelenen dosya yolu/);
+    assert.equal(Number((await pool.query(
+      "SELECT count(*)::int AS count FROM event_game_files WHERE event_id = $1::bigint",
+      [fx.eventId],
+    )).rows[0].count), beforeGreekRows);
+    assert.deepEqual(new Set(await readdir(process.env.GAME_STORAGE_DIR)), beforeGreekFiles);
+
     const noIndex = deflatedZip({ "game.js": "1" });
     await assert.rejects(
       () => services.games.uploadTeamGameFile(fx.participant, fx.slug, requestForBytes(noIndex, "html5_zip", "noindex.zip")),
@@ -525,6 +545,44 @@ test("G03 ZIP formats: deflated stream, engine assets, macOS metadata ignore, .b
   } finally {
     for (const file of tempFiles) await unlink(file).catch(() => undefined);
   }
+});
+
+test("G03 P02-fix #1: conflict merge keeps only my changed fields and drops teammates' deleted files", () => {
+  const services = sharedServices;
+  const base = {
+    title: "Başlangıç",
+    description: "Ortak açıklama",
+    technologies: ["Godot"],
+    memberTasks: [{ userId: "user-a", task: "Kod" }],
+    screenshotFileIds: ["deleted-by-teammate", "kept"],
+    html5FileId: "old-build",
+  };
+  const mine = {
+    ...base,
+    title: "Benim başlığım",
+    technologies: ["Godot", "Blender"],
+    screenshotFileIds: ["deleted-by-teammate", "kept", "mine-added"],
+  };
+  const current = {
+    ...base,
+    title: "Arkadaşımın başlığı",
+    description: "Arkadaşımın açıklaması",
+    memberTasks: [{ userId: "user-a", task: "Yeni görev" }],
+    screenshotFileIds: ["kept"],
+    html5FileId: null,
+  };
+
+  const differing = services.conflictMerge.differingFields(mine, current);
+  const merged = services.conflictMerge.mergeDraft(base, mine, current);
+  const available = services.conflictMerge.keepAvailableFileSelections(merged, new Set(["kept", "mine-added"]));
+
+  assert.deepEqual(differing, ["title", "description", "technologies", "memberTasks", "screenshotFileIds", "html5FileId"]);
+  assert.equal(available.title, "Benim başlığım", "same-field edits are shown as a conflict and my chosen value is saved");
+  assert.equal(available.description, "Arkadaşımın açıklaması", "untouched fields keep the current saved value");
+  assert.deepEqual(available.technologies, ["Godot", "Blender"]);
+  assert.deepEqual(available.memberTasks, [{ userId: "user-a", task: "Yeni görev" }]);
+  assert.deepEqual(available.screenshotFileIds, ["kept", "mine-added"]);
+  assert.equal(available.html5FileId, null);
 });
 
 test("G03 ZIP security limits: symlink, encrypted, lying size, 600 MB bomb (413), 5000 files (413), abort, scanner", async () => {

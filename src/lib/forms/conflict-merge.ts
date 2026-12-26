@@ -19,3 +19,18 @@ export function mergeDraft<T extends DraftValues>(base: T, mine: T, current: T):
   for (const key of differingFields(base, mine)) merged[key] = mine[key];
   return merged;
 }
+
+/** Remove draft file selections whose files disappeared from the latest server state. */
+export function keepAvailableFileSelections<T extends DraftValues>(draft: T, availableFileIds: ReadonlySet<string>): T {
+  const next: DraftValues = { ...draft };
+  for (const key of ["coverFileId", "html5FileId", "downloadFileId"] as const) {
+    const fileId = next[key];
+    if (typeof fileId === "string" && !availableFileIds.has(fileId)) next[key] = null;
+  }
+  if (Array.isArray(next["screenshotFileIds"])) {
+    next["screenshotFileIds"] = next["screenshotFileIds"].filter(
+      (fileId): fileId is string => typeof fileId === "string" && availableFileIds.has(fileId),
+    );
+  }
+  return next as T;
+}
