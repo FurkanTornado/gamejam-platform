@@ -48,6 +48,11 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
           active: pathname === '/organizer/events',
         },
         {
+          href: '/organizer/reports',
+          label: 'Yıllar arası rapor',
+          active: pathname === '/organizer/reports',
+        },
+        {
           href: '/',
           label: 'Ziyaretçi görünümü',
           active: false,
@@ -125,6 +130,11 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
             href: `${baseEventHref}/budget`,
             label: 'Sponsor ve bütçe',
             active: pathname === `${baseEventHref}/budget`,
+          },
+          {
+            href: `${baseEventHref}/reports`,
+            label: 'Raporlar',
+            active: pathname === `${baseEventHref}/reports`,
           },
         ]
       : [];

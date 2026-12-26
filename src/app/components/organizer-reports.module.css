@@ -1,0 +1,229 @@
+.scope :global(.reportPage) {
+  display: grid;
+  gap: 26px;
+  min-width: 0;
+  padding-block: 24px 56px;
+}
+.scope :global(.reportHeading),
+.scope :global(.reportSectionHeading) {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+.scope :global(.reportHeading) h1 {
+  margin: 3px 0 8px;
+}
+.scope :global(.reportHeading) p,
+.scope :global(.reportSectionHeading) p,
+.scope :global(.reportNote),
+.scope :global(.reportHelp) {
+  color: var(--text-muted);
+  margin: 5px 0 0;
+  font-size: 0.9rem;
+}
+.scope :global(.reportActions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scope :global(.reportFilters) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+.scope :global(.reportFilters) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.scope :global(.reportFilters) input,
+.scope :global(.reportFilters) select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  font: inherit;
+}
+.scope :global(.reportFilters) select[multiple] {
+  min-height: 128px;
+}
+.scope :global(.reportHelp) {
+  font-weight: 400;
+}
+.scope :global(.reportSection) {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.scope :global(.reportSection) h2,
+.scope :global(.reportBreakdown) h3 {
+  margin: 0;
+}
+.scope :global(.reportSectionHeading) > div {
+  min-width: 0;
+}
+.scope :global(.reportSummary) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+}
+.scope :global(.reportMetric) {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface-band);
+  border-radius: var(--radius-sm);
+}
+.scope :global(.reportMetric) span {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+.scope :global(.reportMetric) strong {
+  overflow-wrap: anywhere;
+  font-size: 1.12rem;
+}
+.scope :global(.reportBreakdownGrid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.scope :global(.reportBreakdown) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.scope :global(.reportTableWrap) {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.scope :global(.reportTableWrap) table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.scope :global(.reportTableWrap) th,
+.scope :global(.reportTableWrap) td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+.scope :global(.reportTableWrap) th {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.scope :global(.reportTableWrap) td {
+  color: var(--text-muted);
+}
+.scope :global(.reportBar) {
+  width: min(220px, 24vw);
+  min-width: 60px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-hover);
+}
+.scope :global(.reportBar) span {
+  display: block;
+  width: var(--bar-width);
+  height: 100%;
+  background: var(--accent-primary);
+  border-radius: inherit;
+}
+.scope :global(.reportEmpty) {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  background: var(--surface-band);
+}
+.scope :global(.reportNote) {
+  padding: 0 12px;
+  border-left: 3px solid var(--accent-primary);
+}
+@media (max-width: 600px) {
+  .scope :global(.reportHeading),
+  .scope :global(.reportSectionHeading) {
+    display: grid;
+  }
+  .scope :global(.reportSection) {
+    padding: 14px;
+  }
+}
+@media print {
+  .scope :global(.noPrint),
+  .scope :global(.reportFilters),
+  .scope :global(.reportActions) {
+    display: none !important;
+  }
+  :global(body):has(.scope) :global(.header),
+  :global(body):has(.scope) :global(.skip-link) {
+    display: none !important;
+  }
+  .scope :global(.reportPage) {
+    display: block;
+    padding: 0;
+    color: #111;
+    background: #fff;
+  }
+  .scope :global(.reportHeading) {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin-bottom: 16px;
+  }
+  .scope :global(.reportSection) {
+    margin-bottom: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    box-shadow: none;
+  }
+  .scope :global(.reportSectionHeading) {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .scope :global(.reportTableWrap) {
+    overflow: visible;
+  }
+  .scope :global(.reportTableWrap) table {
+    font-size: 9pt;
+  }
+  .scope :global(.reportTableWrap) thead {
+    display: table-header-group;
+  }
+  .scope :global(.reportTableWrap) tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .scope :global(.reportBar) span {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .scope :global(.reportMetric),
+  .scope :global(.reportEmpty) {
+    color: #111;
+    background: #f2f2f2;
+  }
+}
