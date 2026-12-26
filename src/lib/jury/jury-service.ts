@@ -1327,10 +1327,6 @@ export async function correctEventResults(
     }
 
     const payload = await buildComputedResultsPayload(client, event.id);
-    await client.query(
-      `UPDATE event_result_snapshots SET status = 'superseded' WHERE event_id = $1::bigint AND id = $2::bigint`,
-      [event.id, snapshotId],
-    );
     const nextNumRes = await client.query<{ nextNum: number }>(
       'SELECT COALESCE(MAX(snapshot_number), 0)::int + 1 AS "nextNum" FROM event_result_snapshots WHERE event_id = $1::bigint',
       [event.id],
@@ -1396,17 +1392,6 @@ export async function getPublicResultsForEvent(slug: string, principal: Authenti
         published: false as const,
       };
     }
-
-    // Lazily enqueue results_published emails once DB clock passes a scheduled publish_at
-    await enqueueResultsPublishedEmails(
-      client,
-      event.id,
-      event.slug,
-      event.name,
-      snap.id,
-      snap.results,
-      snap.awards,
-    );
 
     let teamFeedback: Array<{ gameTitle: string; feedback: string }> = [];
     if (principal) {

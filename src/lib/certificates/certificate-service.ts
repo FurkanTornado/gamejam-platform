@@ -288,12 +288,14 @@ async function computeEligibility(client: PoolClient, eventId: string): Promise<
       awardLabel: '',
       gameTitle: '',
       resultSnapshotId: null,
-      eligible: !below,
-      reason: below
+      eligible: rows.length === 0 ? false : !below,
+      reason: rows.length === 0
+        ? 'Yoklama kaydı yok'
+        : below
         ? `Devam oranı yetersiz (%${rate ?? 0} < %${threshold})`
         : denominator > 0
           ? `Devam koşulu sağlandı (${attended}/${denominator}, %${rate})`
-          : 'Uygun eğitim kaydı bulunmadığından eşik sağlandı',
+          : 'Yoklama kaydı yok',
       alreadyIssuedNumber: existingMap.get(`${participant.userId}:participant:`) ?? null,
     });
   }
