@@ -10,13 +10,17 @@ import {
   type OrganizerAnnouncementRecord,
   type ReminderSettingRecord,
 } from '@/lib/announcements/announcement-types';
+import { mergeDraft } from '@/lib/forms/conflict-merge';
 import styles from '@/app/components/community-budget.module.css';
+import { ConflictNotice } from '@/app/components/conflict-notice';
+import { useRecordForm, type RecordEdit, type RecordVersion } from '@/app/components/use-record-form';
 
 type DashboardData = {
   event: { id: string; slug: string; name: string };
   announcements: OrganizerAnnouncementRecord[];
   reminders: ReminderSettingRecord[];
-  outboxSummary: { pending: number; sent: number; retryScheduled: number; failed: number };
+  outboxSummary: { pending: number; sent: number; retryScheduled: number; failed: number; cancelled: number };
+  queueWaiting: number;
 };
 
 type Props = {
@@ -31,6 +35,70 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled: 'İptal edildi',
   withdrawn: 'Geri çekildi',
 };
+
+const HISTORY_LABELS: Record<string, string> = {
+  created: 'Oluşturuldu',
+  updated: 'Güncellendi',
+  published: 'Yayımlandı',
+  cancelled: 'İptal edildi',
+  withdrawn: 'Geri çekildi',
+};
+
+type ComposerValues = {
+  title: string;
+  body: string;
+  targetRoles: EventRoleCode[];
+  mode: 'draft' | 'scheduled' | 'published';
+  scheduledFor: string;
+};
+
+const emptyComposer = (): ComposerValues => ({
+  title: '', body: '', targetRoles: ['participant'], mode: 'draft', scheduledFor: '',
+});
+
+const COMPOSER_LABELS = {
+  title: 'Başlık', body: 'Duyuru metni', targetRoles: 'Hedef roller', mode: 'Yayın türü', scheduledFor: 'Yayın zamanı',
+};
+
+const MODE_LABELS: Record<string, string> = { draft: 'Taslak', scheduled: 'Zamanlanmış', published: 'Hemen yayımla' };
+
+function formatComposerValue(key: keyof ComposerValues, value: unknown): string {
+  if (key === 'targetRoles') return (value as EventRoleCode[]).map((r) => ANNOUNCEMENT_ROLE_LABELS[r]).join(', ');
+  if (key === 'mode') return MODE_LABELS[String(value)] ?? String(value);
+  return String(value) || '(boş)';
+}
+
+type ReminderValues = { enabled: boolean; leadMinutes: string; subjectTemplate: string; bodyTemplate: string };
+type ReminderDraft = { base: ReminderValues; values: ReminderValues; revision: number; conflict: RecordVersion<ReminderValues> | null };
+
+const REMINDER_FIELD_LABELS = {
+  enabled: 'Etkin', leadMinutes: 'Kaç dakika önce', subjectTemplate: 'Konu şablonu', bodyTemplate: 'Metin şablonu',
+};
+
+function reminderVersion(reminder: ReminderSettingRecord): RecordVersion<ReminderValues> {
+  return {
+    revision: reminder.revision,
+    values: {
+      enabled: reminder.enabled,
+      leadMinutes: String(reminder.leadMinutes),
+      subjectTemplate: reminder.subjectTemplate,
+      bodyTemplate: reminder.bodyTemplate,
+    },
+  };
+}
+
+function composerVersion(item: OrganizerAnnouncementRecord): RecordVersion<ComposerValues> {
+  return {
+    revision: item.revision,
+    values: {
+      title: item.title,
+      body: item.body,
+      targetRoles: item.targetRoles,
+      mode: item.status === 'scheduled' ? 'scheduled' : 'draft',
+      scheduledFor: toIstanbulInputValue(item.scheduledFor),
+    },
+  };
+}
 
 function toIstanbulInputValue(iso: string | null): string {
   if (!iso) return '';
@@ -56,14 +124,11 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Composer state (preserved on 409 / validation error!)
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingRevision, setEditingRevision] = useState<number>(1);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [targetRoles, setTargetRoles] = useState<EventRoleCode[]>(['participant']);
-  const [mode, setMode] = useState<'draft' | 'scheduled' | 'published'>('draft');
-  const [scheduledFor, setScheduledFor] = useState('');
+  // Typed text is never cleared by a failed save; see useRecordForm for conflicts.
+  const composer = useRecordForm<ComposerValues>(emptyComposer);
+  const { title, body, targetRoles, mode, scheduledFor } = composer.values;
+  const editingId = composer.edit?.id ?? null;
+  const [reminderDrafts, setReminderDrafts] = useState<Record<string, ReminderDraft | undefined>>({});
 
   // Withdraw reason map
   const [withdrawReasons, setWithdrawReasons] = useState<Record<string, string>>({});
@@ -76,69 +141,59 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
       const json = await res.json().catch(() => null);
       throw new Error(json?.error?.message || 'Veriler yenilenemedi.');
     }
-    setData(await res.json());
+    const next = (await res.json()) as DashboardData;
+    setData(next);
+    return next;
   }
 
   function toggleRole(role: EventRoleCode) {
-    setTargetRoles((prev) =>
-      prev.includes(role) ? prev.filter((item) => item !== role) : [...prev, role],
-    );
-  }
-
-  function resetComposer() {
-    setEditingId(null);
-    setEditingRevision(1);
-    setTitle('');
-    setBody('');
-    setTargetRoles(['participant']);
-    setMode('draft');
-    setScheduledFor('');
+    composer.set({
+      targetRoles: targetRoles.includes(role)
+        ? targetRoles.filter((item) => item !== role)
+        : [...targetRoles, role],
+    });
   }
 
   function startEdit(item: OrganizerAnnouncementRecord) {
-    setEditingId(item.id);
-    setEditingRevision(item.revision);
-    setTitle(item.title);
-    setBody(item.body);
-    setTargetRoles(item.targetRoles);
-    setMode(item.status === 'scheduled' ? 'scheduled' : 'draft');
-    setScheduledFor(toIstanbulInputValue(item.scheduledFor));
+    composer.start(item.id, composerVersion(item));
     setError('');
     setSuccess('');
   }
 
-  async function handleSaveAnnouncement(event: FormEvent) {
-    event.preventDefault();
+  async function saveAnnouncement(values: ComposerValues, edit: RecordEdit<ComposerValues> | null) {
     setError('');
     setSuccess('');
     setBusy(true);
     try {
-      const url = editingId
-        ? `/api/events/${encodeURIComponent(slug)}/announcements/${encodeURIComponent(editingId)}`
-        : `/api/events/${encodeURIComponent(slug)}/announcements`;
-      const method = editingId ? 'PATCH' : 'POST';
-      const payload = editingId
-        ? { action: 'update', revision: editingRevision, title, body, targetRoles, mode, scheduledFor }
-        : { title, body, targetRoles, mode, scheduledFor };
-
-      const res = await fetch(url, {
-        method,
+      const base = `/api/events/${encodeURIComponent(slug)}/announcements`;
+      const res = await fetch(edit ? `${base}/${encodeURIComponent(edit.id)}` : base, {
+        method: edit ? 'PATCH' : 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(edit ? { action: 'update', revision: edit.revision, ...values } : values),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) {
-        // Keep typed text in state on 409/400 so organizer never loses work.
+        if (edit && (res.status === 409 || res.status === 404)) {
+          const fresh = await refresh();
+          const item = fresh.announcements.find((a) => a.id === edit.id);
+          const editable = item && (item.effectiveStatus === 'draft' || item.effectiveStatus === 'scheduled');
+          composer.detectConflict(edit, editable ? composerVersion(item) : null);
+        }
         throw new Error(json?.error?.message || 'Duyuru kaydedilemedi.');
       }
-      resetComposer();
+      composer.reset();
       await refresh();
-      setSuccess(editingId ? 'Duyuru güncellendi.' : 'Duyuru kaydedildi.');
+      setSuccess(edit ? 'Duyuru güncellendi.' : 'Duyuru kaydedildi.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleSaveAnnouncement(event: FormEvent) {
+    event.preventDefault();
+    void saveAnnouncement(composer.values, composer.edit);
   }
 
   async function handleCancel(item: OrganizerAnnouncementRecord) {
@@ -187,7 +242,9 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
       if (!res.ok) throw new Error(json?.error?.message || 'Geri çekilemedi.');
       setWithdrawReasons((prev) => ({ ...prev, [item.id]: '' }));
       await refresh();
-      setSuccess('Duyuru gerekçesiyle geri çekildi ve geçmişe kaydedildi.');
+      setSuccess(
+        `Duyuru gerekçesiyle geri çekildi ve geçmişe kaydedildi. İptal edilen bekleyen ileti: ${json.cancelledMessages ?? 0}.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
     } finally {
@@ -206,8 +263,12 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error?.message || 'İletiler işlenemedi.');
       await refresh();
+      const left =
+        json.remaining > 0
+          ? `${json.remaining} ileti hâlâ bekliyor; göndermek için düğmeye yeniden basın.`
+          : 'Bekleyen ileti kalmadı.';
       setSuccess(
-        `Sıraya alındı: ${json.announcementsQueued} duyuru, ${json.remindersQueued} hatırlatma. İşlenen yerel ileti: ${json.outbox?.sent ?? 0}.`,
+        `Sıraya alındı: ${json.announcementsQueued} duyuru, ${json.remindersQueued} hatırlatma. Bu basışta gönderilen: ${json.outbox?.sent ?? 0}. ${left}`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
@@ -216,7 +277,8 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
     }
   }
 
-  async function handleSaveReminder(reminder: ReminderSettingRecord) {
+  async function saveReminder(reminder: ReminderSettingRecord, draft: ReminderDraft) {
+    const type = reminder.reminderType;
     setError('');
     setSuccess('');
     setBusy(true);
@@ -225,17 +287,25 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          reminderType: reminder.reminderType,
-          enabled: reminder.enabled,
-          leadMinutes: reminder.leadMinutes,
-          subjectTemplate: reminder.subjectTemplate,
-          bodyTemplate: reminder.bodyTemplate,
-          revision: reminder.revision,
+          reminderType: type,
+          ...draft.values,
+          leadMinutes: Number(draft.values.leadMinutes),
+          revision: draft.revision,
         }),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(json?.error?.message || 'Hatırlatma kaydedilemedi.');
+      if (!res.ok) {
+        if (res.status === 409) {
+          const fresh = await refresh();
+          const item = fresh.reminders.find((r) => r.reminderType === type);
+          if (item && item.revision !== draft.revision) {
+            setReminderDrafts((prev) => ({ ...prev, [type]: { ...draft, conflict: reminderVersion(item) } }));
+          }
+        }
+        throw new Error(json?.error?.message || 'Hatırlatma kaydedilemedi.');
+      }
       await refresh();
+      setReminderDrafts((prev) => ({ ...prev, [type]: undefined }));
       setSuccess(`${reminder.label} ayarları kaydedildi.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
@@ -244,10 +314,20 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
     }
   }
 
-  function updateLocalReminder(index: number, patch: Partial<ReminderSettingRecord>) {
-    setData((prev) => ({
+  // Edits live apart from server data, so refreshing the page data never overwrites them.
+  function draftOf(reminder: ReminderSettingRecord): ReminderDraft {
+    const version = reminderVersion(reminder);
+    return (
+      reminderDrafts[reminder.reminderType] ??
+      { base: version.values, values: version.values, revision: version.revision, conflict: null }
+    );
+  }
+
+  function editReminder(reminder: ReminderSettingRecord, patch: Partial<ReminderValues>) {
+    const draft = draftOf(reminder);
+    setReminderDrafts((prev) => ({
       ...prev,
-      reminders: prev.reminders.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+      [reminder.reminderType]: { ...draft, values: { ...draft.values, ...patch } },
     }));
   }
 
@@ -293,7 +373,18 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
           <span className={styles.kpiLabel}>Hatalı ileti</span>
           <span className={styles.kpiValue}>{data.outboxSummary.failed}</span>
         </div>
+        <div className={styles.kpiCard}>
+          <span className={styles.kpiLabel}>İptal edilen ileti</span>
+          <span className={styles.kpiValue}>{data.outboxSummary.cancelled}</span>
+        </div>
       </div>
+
+      <p className={styles.pageLead}>
+        {data.queueWaiting > 0
+          ? `${data.queueWaiting} ileti gönderilmeyi bekliyor. “Zamanı gelen iletileri işle” düğmesine hepsi gidene kadar yeniden basın.`
+          : 'Sırada bekleyen ileti yok.'}{' '}
+        Bir basışta en çok 20 ileti gönderilir; 5 dakikada en çok 10 kez basılabilir.
+      </p>
 
       <section className={styles.panel} aria-labelledby="announcement-form-title">
         <h2 id="announcement-form-title" className={styles.panelTitle}>
@@ -308,7 +399,7 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
               maxLength={200}
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => composer.set({ title: e.target.value })}
             />
           </label>
           <label className={`${styles.field} ${styles.fieldWide}`}>
@@ -318,7 +409,7 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
               maxLength={8000}
               required
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => composer.set({ body: e.target.value })}
             />
           </label>
           <div className={`${styles.field} ${styles.fieldWide}`}>
@@ -341,7 +432,7 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
             <select
               className={styles.select}
               value={mode}
-              onChange={(e) => setMode(e.target.value as 'draft' | 'scheduled' | 'published')}
+              onChange={(e) => composer.set({ mode: e.target.value as ComposerValues['mode'] })}
             >
               <option value="draft">Taslak</option>
               <option value="scheduled">Zamanlanmış</option>
@@ -356,16 +447,31 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                 type="datetime-local"
                 required
                 value={scheduledFor}
-                onChange={(e) => setScheduledFor(e.target.value)}
+                onChange={(e) => composer.set({ scheduledFor: e.target.value })}
               />
             </label>
+          )}
+          {composer.conflict && (
+            <ConflictNotice
+              mine={composer.values}
+              current={composer.conflict.current?.values ?? null}
+              labels={COMPOSER_LABELS}
+              format={formatComposerValue}
+              busy={busy}
+              onSaveMine={() => {
+                const next = composer.mergeMine();
+                if (next) void saveAnnouncement(next.values, next.edit);
+              }}
+              onTakeCurrent={() => composer.takeCurrent()}
+              onUseAsNew={() => composer.useAsNew()}
+            />
           )}
           <div className={`${styles.actions} ${styles.fieldWide}`}>
             <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy ? 'Kaydediliyor...' : editingId ? 'Güncellemeyi kaydet' : 'Duyuruyu kaydet'}
             </button>
             {editingId && (
-              <button type="button" className="btn btn-ghost" onClick={resetComposer}>
+              <button type="button" className="btn btn-ghost" onClick={composer.reset}>
                 Düzenlemekten vazgeç
               </button>
             )}
@@ -459,8 +565,9 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                       <strong>Geçmiş</strong>
                       {item.history.map((h) => (
                         <div key={h.id}>
-                          {h.action} · {h.actorName} · {formatIstanbulDateTime(h.createdAt)}
+                          {HISTORY_LABELS[h.action] ?? 'İşlem'} · {h.actorName} · {formatIstanbulDateTime(h.createdAt)}
                           {h.reason ? ` — ${h.reason}` : ''}
+                          {h.cancelledMessages ? ` (${h.cancelledMessages} bekleyen ileti iptal edildi)` : ''}
                         </div>
                       ))}
                     </div>
@@ -478,19 +585,21 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
           İzinli şablon alanları: {ALLOWED_TEMPLATE_FIELDS.map((f) => `{${f}}`).join(', ')}. Tamamlanmış işlemler için hatırlatma gönderilmez.
         </p>
         <div className={styles.cardList}>
-          {data.reminders.map((rem, idx) => (
+          {data.reminders.map((rem) => {
+            const draft = draftOf(rem);
+            return (
             <article key={rem.reminderType} className={styles.card}>
               <div className={styles.headerRow}>
                 <h3 className={styles.subTitle}>{rem.label}</h3>
-                {!rem.supported && <span className={styles.badge}>Sonraki faz (W05-G01)</span>}
+                {!rem.supported && <span className={styles.badge}>Henüz kullanılamıyor</span>}
               </div>
               <div className={styles.formGrid}>
                 <label className={styles.checkboxLabel}>
                   <input
                     type="checkbox"
                     disabled={!rem.supported}
-                    checked={rem.enabled}
-                    onChange={(e) => updateLocalReminder(idx, { enabled: e.target.checked })}
+                    checked={draft.values.enabled}
+                    onChange={(e) => editReminder(rem, { enabled: e.target.checked })}
                   />
                   Etkin
                 </label>
@@ -502,10 +611,8 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                     min={15}
                     max={43200}
                     disabled={!rem.supported}
-                    value={rem.leadMinutes}
-                    onChange={(e) =>
-                      updateLocalReminder(idx, { leadMinutes: Number(e.target.value) || 15 })
-                    }
+                    value={draft.values.leadMinutes}
+                    onChange={(e) => editReminder(rem, { leadMinutes: e.target.value })}
                   />
                 </label>
                 <label className={`${styles.field} ${styles.fieldWide}`}>
@@ -515,8 +622,8 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                     type="text"
                     maxLength={200}
                     disabled={!rem.supported}
-                    value={rem.subjectTemplate}
-                    onChange={(e) => updateLocalReminder(idx, { subjectTemplate: e.target.value })}
+                    value={draft.values.subjectTemplate}
+                    onChange={(e) => editReminder(rem, { subjectTemplate: e.target.value })}
                   />
                 </label>
                 <label className={`${styles.field} ${styles.fieldWide}`}>
@@ -525,10 +632,31 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                     className={styles.textarea}
                     maxLength={4000}
                     disabled={!rem.supported}
-                    value={rem.bodyTemplate}
-                    onChange={(e) => updateLocalReminder(idx, { bodyTemplate: e.target.value })}
+                    value={draft.values.bodyTemplate}
+                    onChange={(e) => editReminder(rem, { bodyTemplate: e.target.value })}
                   />
                 </label>
+                {draft.conflict && (
+                  <ConflictNotice
+                    mine={draft.values}
+                    current={draft.conflict.values}
+                    labels={REMINDER_FIELD_LABELS}
+                    busy={busy}
+                    onSaveMine={() => {
+                      const current = draft.conflict!;
+                      const next = {
+                        base: current.values,
+                        values: mergeDraft(draft.base, draft.values, current.values),
+                        revision: current.revision,
+                        conflict: null,
+                      };
+                      setReminderDrafts((prev) => ({ ...prev, [rem.reminderType]: next }));
+                      void saveReminder(rem, next);
+                    }}
+                    onTakeCurrent={() => setReminderDrafts((prev) => ({ ...prev, [rem.reminderType]: undefined }))}
+                    onUseAsNew={() => undefined}
+                  />
+                )}
               </div>
               {rem.supported && (
                 <div className={styles.actions}>
@@ -536,14 +664,15 @@ export function OrganizerAnnouncementsPanel({ slug, initial }: Props) {
                     type="button"
                     className={`btn btn-primary ${styles.btnSmall}`}
                     disabled={busy}
-                    onClick={() => handleSaveReminder(rem)}
+                    onClick={() => void saveReminder(rem, draft)}
                   >
                     Hatırlatmayı kaydet
                   </button>
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
     </div>

@@ -57,6 +57,48 @@ export type SocialPostDto = {
   createdAt: string;
 };
 
+/**
+ * Deletes media rows that no post and no sponsor uses and returns their disk paths.
+ * The caller holds the events row lock, so a file cannot become used in between, and
+ * removes the paths from disk only after commit.
+ */
+export async function deleteUnusedMedia(
+  client: PoolClient,
+  eventId: string,
+  filter: { fileId: string } | { olderThanHours: number },
+): Promise<string[]> {
+  const byId = 'fileId' in filter;
+  const result = await client.query<{ storagePath: string }>(
+    `DELETE FROM social_media_files f
+     WHERE f.event_id = $1::bigint
+       AND f.post_id IS NULL
+       AND ${byId ? 'f.id = $2::uuid' : 'f.created_at < clock_timestamp() - make_interval(hours => $2::int)'}
+       AND NOT EXISTS (
+         SELECT 1 FROM event_sponsors s WHERE s.event_id = f.event_id AND s.logo_file_id = f.id
+       )
+     RETURNING f.storage_relative_path AS "storagePath"`,
+    [eventId, byId ? filter.fileId : filter.olderThanHours],
+  );
+  return result.rows.map((row) => row.storagePath);
+}
+
+export async function countUnusedMedia(
+  client: Db,
+  eventId: string,
+  userId: string,
+  purpose: 'post_photo' | 'sponsor_logo',
+): Promise<number> {
+  const result = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM social_media_files f
+     WHERE f.event_id = $1::bigint AND f.uploaded_by = $2 AND f.purpose = $3 AND f.post_id IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM event_sponsors s WHERE s.event_id = f.event_id AND s.logo_file_id = f.id
+       )`,
+    [eventId, userId, purpose],
+  );
+  return result.rows[0]?.n ?? 0;
+}
+
 export async function listSocialFeed(
   db: Db,
   params: {

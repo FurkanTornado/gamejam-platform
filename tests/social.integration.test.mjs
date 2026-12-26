@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -90,6 +90,46 @@ function makeSyntheticJpegWithExif({ orientation = 6, gpsMarker = 'GPS_SYNTH_41_
   return Buffer.concat([soi, app1, app1Payload, com, comData, sof0, sos]);
 }
 
+const sharp = createRequire(createRequire(import.meta.url).resolve('next/package.json'))('sharp');
+
+const pixels = async (bytes) => sharp(bytes).raw().toBuffer({ resolveWithObject: true });
+
+async function assertSamePicture(actual, expected, label) {
+  const [a, b] = await Promise.all([pixels(actual), pixels(expected)]);
+  assert.deepEqual([a.info.width, a.info.height, a.info.channels], [b.info.width, b.info.height, b.info.channels], label);
+  assert.ok(a.data.equals(b.data), `${label}: pixel colours must not change`);
+}
+
+function solidImage(width = 48, height = 32) {
+  return sharp({ create: { width, height, channels: 3, background: { r: 200, g: 40, b: 90 } } });
+}
+
+function segment(marker, payload) {
+  const head = Buffer.from([0xff, marker, 0, 0]);
+  head.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([head, payload]);
+}
+
+function insertBeforeScan(jpeg, scanIndex, extra) {
+  let at = -1;
+  for (let i = 0; i <= scanIndex; i += 1) at = jpeg.indexOf(Buffer.from([0xff, 0xda]), at + 1);
+  assert.ok(at > 0, 'fixture has the requested scan');
+  return Buffer.concat([jpeg.subarray(0, at), extra, jpeg.subarray(at)]);
+}
+
+function makeSizedPng(width, height) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc(height * (1 + width * 3));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    makePngChunk('IHDR', ihdr), makePngChunk('IDAT', deflateSync(raw)), makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 function loadServices() {
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -115,6 +155,7 @@ function loadServices() {
       social: require(join(root, 'src/lib/social/social-service.ts')),
       meta: require(join(root, 'src/lib/social/image-metadata.ts')),
       rateLimit: require(join(root, 'src/lib/social/rate-limit.ts')),
+      budget: require(join(root, 'src/lib/budget/budget-service.ts')),
       toJsonErrorResponse: require(join(root, 'src/lib/errors/http-error.ts')).toJsonErrorResponse,
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
     };
@@ -232,6 +273,7 @@ test('W05 social and AC-19: media rules, metadata stripping, orientation, visibi
       await pool.query(`DELETE FROM social_post_comments WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
       await pool.query(`DELETE FROM social_post_likes WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
       await pool.query(`DELETE FROM social_post_user_tags WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
+      await pool.query(`DELETE FROM event_sponsors WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
       await pool.query(`DELETE FROM social_media_files WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
       await pool.query(`DELETE FROM social_posts WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
       await pool.query(`DELETE FROM event_memberships WHERE user_id = ANY($1::text[])`, [users]);
@@ -434,4 +476,140 @@ test('W05 social and AC-19: media rules, metadata stripping, orientation, visibi
   await services.social.deleteOwnSocialPost(memberA, slugA, post.id);
   const filesAfterDelete = await readdir(process.env.SOCIAL_STORAGE_DIR);
   assert.equal(filesAfterDelete.length, filesBefore.length, 'deleting post must remove its photo file from disk');
+
+  const store = () => readdir(process.env.SOCIAL_STORAGE_DIR);
+  const upload = (who, slug, bytes, purpose = 'post_photo', name = 'a.png') =>
+    services.social.uploadSocialMediaFile(who, slug, makeUploadRequest(bytes, name), purpose);
+  const resetLimits = () => pool.query(`DELETE FROM event_action_rate_limits WHERE event_id = $1::bigint`, [eventA]);
+  const diskPathOf = async (id) => join(process.env.SOCIAL_STORAGE_DIR, (await pool.query(
+    `SELECT storage_relative_path AS p FROM social_media_files WHERE id = $1::uuid`, [id])).rows[0].p);
+
+  await t.test('only the first image of a multi-picture JPEG survives', async () => {
+    const first = await solidImage().jpeg().withExif({ IFD0: { Make: 'SynthPhoneOne' } }).toBuffer();
+    const second = await solidImage(16, 16).jpeg().withExif({ IFD0: { Make: 'SynthPhoneTwo' } }).toBuffer();
+    for (const tail of [first, second, Buffer.from('TRAILING-SYNTH-GPS')]) {
+      const out = services.meta.validateAndStripImageMetadata(Buffer.concat([first, tail])).bytes;
+      assert.equal(out.includes('SynthPhone'), false);
+      assert.equal(out.includes('TRAILING-SYNTH'), false);
+      assert.equal(out.indexOf(Buffer.from([0xff, 0xd9])), out.length - 2, 'file ends at the first end marker');
+      await assertSamePicture(out, first, 'first picture');
+    }
+  });
+
+  await t.test('progressive scans, between-scan segments, thumbnails and CMYK colours', async () => {
+    const progressive = await solidImage(64, 64).jpeg({ progressive: true }).withExif({ IFD0: { Make: 'SynthProg' } }).toBuffer();
+    const noisy = insertBeforeScan(progressive, 1, Buffer.concat([
+      segment(0xfe, Buffer.from('BETWEEN-SCAN-COMMENT')),
+      segment(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0BETWEEN-SCAN-XMP')),
+    ]));
+    const clean = services.meta.validateAndStripImageMetadata(Buffer.concat([noisy, progressive])).bytes;
+    assert.equal(clean.includes('BETWEEN-SCAN'), false);
+    assert.equal(clean.includes('SynthProg'), false);
+    assert.equal((await sharp(clean).metadata()).isProgressive, true);
+    await assertSamePicture(clean, progressive, 'progressive');
+
+    const plain = await solidImage().jpeg().toBuffer();
+    const jfif = segment(0xe0, Buffer.concat([
+      Buffer.from('JFIF\0'), Buffer.from([1, 2, 0, 0, 1, 0, 1, 2, 1]), Buffer.from('THUMBX'),
+    ]));
+    const jfxx = segment(0xe0, Buffer.from('JFXX\0\x10SECRET-THUMBNAIL'));
+    const thumbed = Buffer.concat([plain.subarray(0, 2), jfif, jfxx, plain.subarray(2)]);
+    const noThumb = services.meta.validateAndStripImageMetadata(thumbed).bytes;
+    assert.equal(noThumb.includes('THUMBX'), false);
+    assert.equal(noThumb.includes('SECRET-THUMBNAIL'), false);
+    await assertSamePicture(noThumb, plain, 'jfif');
+
+    const cmyk = await solidImage().toColourspace('cmyk').jpeg().toBuffer();
+    await assertSamePicture(services.meta.validateAndStripImageMetadata(cmyk).bytes, cmyk, 'cmyk');
+
+    const webp = await solidImage().webp().toBuffer();
+    const webpOut = services.meta.validateAndStripImageMetadata(Buffer.concat([webp, webp])).bytes;
+    assert.equal(webpOut.length, webp.length);
+    await assertSamePicture(webpOut, webp, 'webp');
+  });
+
+  await t.test('out-of-range dimensions are rejected with 400 and leave no file', async () => {
+    await resetLimits();
+    const before = await store();
+    for (const bytes of [makeSizedPng(13000, 2), makeSizedPng(2, 12001), makeSizedPng(0, 2)]) {
+      await expectStatus(() => upload(memberA, slugA, bytes), 400, 'bad dimensions');
+    }
+    assert.deepEqual(await store(), before);
+  });
+
+  await t.test('unshared photos are capped, rate limited and expire after 24 hours', async () => {
+    await resetLimits();
+    const png = makeSyntheticPng();
+    const used = await upload(memberB, slugA, png);
+    await services.social.createSocialPost(memberB, slugA, { caption: 'kullanılan', photoFileIds: [used.id] });
+    const drafts = [];
+    for (let i = 0; i < 12; i += 1) drafts.push(await upload(memberB, slugA, png));
+    const atCap = await store();
+    await expectStatus(() => upload(memberB, slugA, png), 409, 'thirteenth unshared photo');
+    assert.deepEqual(await store(), atCap);
+    // Concurrent uploads cannot slip past the cap either.
+    await services.social.deleteDraftSocialMedia(memberB, slugA, drafts[0].id);
+    const race = await Promise.allSettled([upload(memberB, slugA, png), upload(memberB, slugA, png), upload(memberB, slugA, png)]);
+    assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal((await store()).length, atCap.length);
+
+    const usedPath = await diskPathOf(used.id);
+    const stalePath = await diskPathOf(drafts[1].id);
+    await pool.query(`UPDATE social_media_files SET created_at = created_at - interval '25 hours' WHERE event_id = $1::bigint`, [eventA]);
+    await upload(memberB, slugA, png);
+    assert.equal(existsSync(stalePath), false, 'stale draft removed on next upload');
+    assert.equal(existsSync(usedPath), true, 'attached photo is never removed');
+
+    await resetLimits();
+    let limited;
+    for (let i = 0; i < 40 && !limited; i += 1) {
+      try {
+        const file = await upload(memberB, slugA, png);
+        await services.social.deleteDraftSocialMedia(memberB, slugA, file.id);
+      } catch (error) { limited = error; }
+    }
+    assert.equal(services.toJsonErrorResponse(limited).status, 429);
+  });
+
+  await t.test('unused sponsor logos are deleted, used ones are kept', async () => {
+    await resetLimits();
+    const png = makeSyntheticPng();
+    const logo1 = await upload(org, slugA, png, 'sponsor_logo');
+    const logo2 = await upload(org, slugA, png, 'sponsor_logo');
+    const [path1, path2] = [await diskPathOf(logo1.id), await diskPathOf(logo2.id)];
+    const base = { name: 'Logo sponsoru', supportType: 'cash', cashAmountCents: 100, showOnPublicPage: true };
+    const sponsor = await services.budget.saveSponsor(org, slugA, { ...base, logoFileId: logo1.id });
+    const shared = await services.budget.saveSponsor(org, slugA, { ...base, logoFileId: logo1.id });
+    await services.budget.saveSponsor(org, slugA, { ...base, id: sponsor.id, revision: 1, logoFileId: logo2.id });
+    assert.equal(existsSync(path1), true, 'still used by another sponsor');
+    await services.budget.deleteSponsor(org, slugA, shared.id);
+    assert.equal(existsSync(path1), false, 'no sponsor uses it any more');
+    await pool.query(`UPDATE social_media_files SET created_at = created_at - interval '25 hours' WHERE event_id = $1::bigint`, [eventA]);
+    await upload(org, slugA, png, 'sponsor_logo');
+    assert.equal(existsSync(path2), true, 'used logo survives the age sweep');
+    await services.budget.saveSponsor(org, slugA, { ...base, id: sponsor.id, revision: 2, logoFileId: null });
+    assert.equal(existsSync(path2), false, 'replaced logo removed');
+  });
+
+  await t.test('members keep access when the event is not public; visitors do not', async () => {
+    await resetLimits();
+    const logo = await upload(org, slugA, makeSyntheticPng(), 'sponsor_logo');
+    await services.budget.saveSponsor(org, slugA, {
+      name: 'Gizli etkinlik sponsoru', supportType: 'cash', cashAmountCents: 100, showOnPublicPage: true, logoFileId: logo.id,
+    });
+    await pool.query(
+      `UPDATE events SET settings = jsonb_set(settings, '{visibility,public}', 'false'::jsonb) WHERE id = $1::bigint`,
+      [eventA]);
+    const photo = await upload(memberA, slugA, makeSyntheticPng());
+    const posted = await services.social.createSocialPost(memberA, slugA, {
+      caption: 'Kapalı etkinlik', visibility: 'public', photoFileIds: [photo.id],
+    });
+    assert.ok((await services.social.getSocialWall(memberB, slugA)).posts.some((p) => p.id === posted.id));
+    await services.social.getAuthorizedSocialMediaFile(memberB, slugA, photo.id);
+    for (const stranger of [null, orgB]) {
+      await expectStatus(() => services.social.getSocialWall(stranger, slugA), 404, 'wall');
+      await expectStatus(() => services.social.getAuthorizedSocialMediaFile(stranger, slugA, photo.id), 404, 'photo');
+      await expectStatus(() => services.social.getAuthorizedSponsorLogoFile(stranger, slugA, logo.id), 404, 'logo');
+    }
+  });
 });

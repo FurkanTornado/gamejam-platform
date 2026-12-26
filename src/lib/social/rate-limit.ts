@@ -5,6 +5,7 @@ export type RateLimitedAction =
   | 'social_post'
   | 'social_comment'
   | 'social_report'
+  | 'social_upload'
   | 'announcement_dispatch';
 
 /**
@@ -16,6 +17,7 @@ export const EVENT_RATE_LIMITS: Readonly<
   social_post: { max: 10, windowSeconds: 300, label: 'Paylaşım' },
   social_comment: { max: 30, windowSeconds: 300, label: 'Yorum' },
   social_report: { max: 10, windowSeconds: 600, label: 'İçerik bildirimi' },
+  social_upload: { max: 30, windowSeconds: 600, label: 'Dosya yükleme' },
   announcement_dispatch: { max: 10, windowSeconds: 300, label: 'Bildirim işleme' },
 });
 

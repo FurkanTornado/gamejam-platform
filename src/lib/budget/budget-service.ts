@@ -6,6 +6,8 @@ import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import { isDatabaseId } from '@/lib/applications/validation';
 import { parseTurkeyDateTime } from '@/lib/announcements/announcement-types';
+import { removeStoredSocialFile } from '@/lib/social/social-files';
+import { deleteUnusedMedia } from '@/lib/social/social-repository';
 import { fetchBudgetDashboardData } from './budget-repository';
 import {
   assertCents,
@@ -217,6 +219,16 @@ export async function saveBudgetCategory(
         throw new AppError('CONFLICT', 'Bu kategori başka bir organizatör tarafından güncellendi.');
       }
 
+      if (before.rows[0].kind !== kind) {
+        const used = await client.query(
+          `SELECT 1 FROM event_budget_items WHERE event_id = $1::bigint AND category_id = $2::bigint LIMIT 1`,
+          [event.id, id],
+        );
+        if (used.rowCount) {
+          throw new AppError('CONFLICT', 'İçinde kalem olan kategorinin türü değiştirilemez.');
+        }
+      }
+
       const upd = await client.query<{ id: string; revision: number }>(
         `UPDATE event_budget_categories
          SET name = $3, kind = $4, revision = revision + 1
@@ -272,9 +284,24 @@ export async function saveSponsor(
           })();
   const id = input.id ? requireId(input.id, 'Sponsor') : null;
 
-  return withEventTx(
+  const removedPaths: string[] = [];
+  const saved = await withEventTx(
     event.id,
     async (client) => {
+      // A stale form must get 409 even if the logo it still names was deleted meanwhile.
+      if (id) {
+        const current = await client.query<{ revision: number }>(
+          `SELECT revision FROM event_sponsors WHERE event_id = $1::bigint AND id = $2::bigint`,
+          [event.id, id],
+        );
+        if (!current.rows[0]) throw new AppError('NOT_FOUND', 'Sponsor bulunamadı.');
+        if (current.rows[0].revision !== assertRevision(input.revision)) {
+          throw new AppError(
+            'CONFLICT',
+            'Bu sponsor kaydı başka bir organizatör tarafından değiştirildi. Yazdığınız bilgiler korunuyor.',
+          );
+        }
+      }
       if (logoFileId) {
         const logo = await client.query(
           `SELECT 1 FROM social_media_files
@@ -345,12 +372,6 @@ export async function saveSponsor(
       );
       const before = beforeRes.rows[0];
       if (!before) throw new AppError('NOT_FOUND', 'Sponsor bulunamadı.');
-      if (Number(before.revision) !== revision) {
-        throw new AppError(
-          'CONFLICT',
-          'Bu sponsor kaydı başka bir organizatör tarafından değiştirildi. Yazdığınız bilgiler korunuyor.',
-        );
-      }
 
       const upd = await client.query<{ id: string; revision: number }>(
         `UPDATE event_sponsors
@@ -384,22 +405,28 @@ export async function saveSponsor(
         beforeData: before,
         afterData,
       });
+      if (typeof before.logoFileId === 'string' && before.logoFileId !== logoFileId) {
+        removedPaths.push(...(await deleteUnusedMedia(client, event.id, { fileId: before.logoFileId })));
+      }
       return upd.rows[0];
     },
     'Sponsor kaydedilemedi.',
   );
+  for (const storagePath of removedPaths) await removeStoredSocialFile(storagePath);
+  return saved;
 }
 
 export async function deleteSponsor(principal: AuthenticatedPrincipal, eventSlug: string, sponsorId: string) {
   const { event } = await authorizeOrganizer(principal, eventSlug);
   const id = requireId(sponsorId, 'Sponsor');
-  return withEventTx(
+  const removedPaths: string[] = [];
+  const deleted = await withEventTx(
     event.id,
     async (client) => {
       const del = await client.query<Record<string, unknown>>(
         `DELETE FROM event_sponsors
          WHERE event_id = $1::bigint AND id = $2::bigint
-         RETURNING name, category, support_type AS "supportType",
+         RETURNING name, category, support_type AS "supportType", logo_file_id::text AS "logoFileId",
                    cash_amount_cents::bigint AS "cashAmountCents",
                    in_kind_description AS "inKindDescription",
                    in_kind_value_cents::bigint AS "inKindValueCents"`,
@@ -415,10 +442,16 @@ export async function deleteSponsor(principal: AuthenticatedPrincipal, eventSlug
         beforeData: del.rows[0],
         afterData: null,
       });
+      const logoId = del.rows[0].logoFileId;
+      if (typeof logoId === 'string') {
+        removedPaths.push(...(await deleteUnusedMedia(client, event.id, { fileId: logoId })));
+      }
       return { deleted: true };
     },
     'Sponsor silinemedi.',
   );
+  for (const storagePath of removedPaths) await removeStoredSocialFile(storagePath);
+  return deleted;
 }
 
 // --- Budget items ---
@@ -1015,7 +1048,7 @@ export async function exportBudgetCsv(principal: AuthenticatedPrincipal, eventSl
   const { event } = await authorizeOrganizer(principal, eventSlug);
   const data = await fetchBudgetDashboardData(getDatabasePool(), event.id, event.slug);
 
-  const header = ['Kategori', 'Tür', 'Planlanan (kuruş)', 'Gerçekleşen (kuruş)', 'Not'];
+  const header = ['Kategori', 'Tür', 'Planlanan (TL)', 'Gerçekleşen (TL)', 'Not'];
   const rows: unknown[][] = [header];
 
   for (const row of data.summary.byCategory) {

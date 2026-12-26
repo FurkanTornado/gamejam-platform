@@ -298,4 +298,27 @@ test('W06 budget and sponsors: exact totals, payout reconciliation, concurrent i
   // 9. Audit history is SQL-immutable
   const histDel = await pool.query(`DELETE FROM event_budget_audit_history WHERE event_id = $1::bigint`, [evA]).then(() => null, (e) => e);
   assert.ok(histDel, 'budget audit history must be SQL-immutable');
+
+  await t.test('category direction cannot change while it has entries', async () => {
+    await expectStatus(() => services.budget.saveBudgetCategory(org, slugA, {
+      id: catExpense.id, revision: 1, name: 'Baskı', kind: 'income',
+    }), 409, 'expense category with entries cannot become income');
+    await expectStatus(() => services.budget.saveBudgetCategory(org, slugA, {
+      id: catIncome.id, revision: 1, name: 'Bilet', kind: 'expense',
+    }), 409, 'income category with entries cannot become expense');
+    const renamed = await services.budget.saveBudgetCategory(org, slugA, {
+      id: catExpense.id, revision: 1, name: 'Baskı işleri', kind: 'expense',
+    });
+    assert.equal(renamed.revision, 2);
+  });
+
+  await t.test('CSV amounts are TL numbers and negative balance stays numeric', async () => {
+    const out = await services.budget.exportBudgetCsv(org, slugA);
+    assert.ok(out.includes('(TL)'));
+    assert.equal(out.includes('kuruş'), false);
+    const line = out.split('\r\n').find((l) => l.startsWith('"Kalan bakiye"'));
+    assert.equal(line.split(';')[3], '"-1299,50"');
+    assert.ok(out.includes('"1500,50"'));
+    assert.ok(out.includes('"\'=SUM'), 'user text keeps the formula guard');
+  });
 });

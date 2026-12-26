@@ -42,7 +42,7 @@ export const REMINDER_TYPE_LABELS: Readonly<Record<ReminderType, string>> = Obje
   participation_deadline: 'Katılım onayı son tarih hatırlatması',
   training_start: 'Eğitim başlangıç hatırlatması',
   game_submission_deadline: 'Oyun teslimi son tarih hatırlatması',
-  jury_deadline: 'Jüri değerlendirme hatırlatması (W05-G01)',
+  jury_deadline: 'Jüri değerlendirme hatırlatması',
 });
 
 export const ALLOWED_TEMPLATE_FIELDS = ['etkinlik', 'tarih', 'baslik', 'ad', 'konum'] as const;
@@ -178,6 +178,7 @@ export type OrganizerAnnouncementRecord = {
     action: string;
     actorName: string;
     reason: string;
+    cancelledMessages?: number | null;
     createdAt: string;
   }[];
 };

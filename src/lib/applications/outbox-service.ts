@@ -10,7 +10,10 @@ import {
   markOutboxDeliveredToSyntheticMailbox,
   markOutboxDeliveryRetryOrFailed,
 } from '@/lib/applications/outbox-repository';
-import { enqueueDueOutboxNotificationsForEvent } from '@/lib/announcements/announcement-repository';
+import {
+  cancelIneligibleOutboxRows,
+  enqueueDueOutboxNotificationsForEvent,
+} from '@/lib/announcements/announcement-repository';
 import type { SyntheticLocalMailboxMessage } from '@/lib/applications/types';
 
 export type OutboxDispatchResult = {
@@ -54,6 +57,7 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
       // Lock events row first so concurrent enqueue + outbox dispatch follow one lock order.
       await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [options.eventId]);
     }
+    await cancelIneligibleOutboxRows(client, options.eventId ?? null);
     const claimed = await claimDueOutboxRowsForProcessing(client, limit, options.eventId);
 
     for (const row of claimed) {

@@ -13,13 +13,19 @@ ALTER TABLE email_outbox ADD CONSTRAINT email_outbox_message_type_check CHECK (m
   'reminder_training_start', 'reminder_game_submission_deadline', 'reminder_jury_deadline'
 ));
 
+-- Withdrawn announcements and recipients who lost access cancel their unsent messages.
+ALTER TABLE email_outbox ADD COLUMN recipient_user_id text REFERENCES "user"(id) ON DELETE SET NULL;
+ALTER TABLE email_outbox DROP CONSTRAINT email_outbox_status_check;
+ALTER TABLE email_outbox ADD CONSTRAINT email_outbox_status_check
+  CHECK (status IN ('pending', 'processing', 'sent', 'retry_scheduled', 'failed', 'cancelled'));
+
 -- 2. Shared DB-backed rate limit ledger (single policy defined in application code).
 CREATE TABLE event_action_rate_limits (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   event_id bigint NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
   action_kind text NOT NULL CHECK (action_kind IN (
-    'social_post', 'social_comment', 'social_report', 'announcement_dispatch'
+    'social_post', 'social_comment', 'social_report', 'social_upload', 'announcement_dispatch'
   )),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -341,7 +347,7 @@ CREATE TABLE event_sponsors (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE (event_id, id),
-  FOREIGN KEY (event_id, logo_file_id) REFERENCES social_media_files(event_id, id) ON DELETE SET NULL,
+  FOREIGN KEY (event_id, logo_file_id) REFERENCES social_media_files(event_id, id) ON DELETE RESTRICT,
   CHECK (
     (support_type = 'cash' AND cash_amount_cents > 0 AND in_kind_value_cents = 0)
     OR (support_type = 'in_kind' AND cash_amount_cents = 0 AND btrim(in_kind_description) <> '')

@@ -12,7 +12,8 @@ export type StrippedImageResult = {
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const SAFE_PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'sRGB', 'cHRM']);
-const STRIP_WEBP_CHUNKS = new Set(['EXIF', 'XMP ', 'ICCP']);
+const SAFE_WEBP_CHUNKS = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ANIM', 'ANMF']);
+const MAX_IMAGE_DIMENSION = 12000;
 
 export function detectImageMime(bytes: Buffer): SupportedImageMime | null {
   if (bytes.length >= 8 && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'image/png';
@@ -100,6 +101,12 @@ function isSofMarker(marker: number): boolean {
   );
 }
 
+function jpegSegment(marker: number, payload: Buffer): Buffer {
+  const header = Buffer.from([0xff, marker, 0, 0]);
+  header.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([header, payload]);
+}
+
 function stripJpegMetadata(bytes: Buffer): StrippedImageResult {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     throw new AppError('VALIDATION_ERROR', 'JPEG dosyası geçersiz.');
@@ -140,28 +147,47 @@ function stripJpegMetadata(bytes: Buffer): StrippedImageResult {
     const payload = bytes.subarray(offset + 2, segEnd);
 
     if (marker === 0xda) {
-      // SOS: keep scan header + entropy-coded image data up to trailing EOI if present.
-      let eoiPos = bytes.length;
-      for (let i = bytes.length - 2; i >= segEnd; i -= 1) {
-        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) {
-          eoiPos = i + 2;
-          break;
-        }
+      // Keep the scan header and its entropy-coded data, then go on parsing: progressive
+      // images have more segments and scans before the end marker.
+      let scanEnd = segEnd;
+      while (scanEnd < bytes.length) {
+        const next = bytes[scanEnd + 1];
+        const isMarker =
+          bytes[scanEnd] === 0xff &&
+          next !== undefined &&
+          next !== 0x00 &&
+          next !== 0xff &&
+          !(next >= 0xd0 && next <= 0xd7);
+        if (isMarker) break;
+        scanEnd += 1;
       }
-      kept.push(bytes.subarray(segStart, eoiPos));
+      kept.push(bytes.subarray(segStart, scanEnd));
       foundSos = true;
-      break;
+      offset = scanEnd;
+      continue;
     }
 
     if (marker === 0xe1) {
-      const detected = readJpegExifOrientation(payload);
+      // Drop APP1 (GPS, camera, software, datetime, XMP, thumbnails); remember only orientation.
+      const detected = foundSos ? null : readJpegExifOrientation(payload);
       if (detected !== null && orientation === 1) {
         orientation = detected;
       }
-      // Drop original APP1 (removes GPS, camera, software, datetime, XMP, thumbnails).
-    } else if ((marker >= 0xe2 && marker <= 0xef) || marker === 0xfe) {
-      // Drop APP2..APP15 (ICC, IPTC, Adobe, FlashPix, vendor tags) and COM comments.
-    } else {
+    } else if (marker === 0xe0) {
+      // Keep the JFIF header without its embedded thumbnail; drop JFXX and other APP0 data.
+      if (payload.length >= 14 && payload.toString('ascii', 0, 5) === 'JFIF\0') {
+        const header = Buffer.from(payload.subarray(0, 14));
+        header[12] = 0;
+        header[13] = 0;
+        kept.push(jpegSegment(marker, header));
+      }
+    } else if (marker === 0xee) {
+      // The fixed-size Adobe block says how colours are encoded; without it they would change.
+      if (payload.length >= 12 && payload.toString('ascii', 0, 5) === 'Adobe') {
+        kept.push(jpegSegment(marker, payload.subarray(0, 12)));
+      }
+    } else if ((marker >= 0xc0 && marker <= 0xcf) || (marker >= 0xdb && marker <= 0xdf)) {
+      // Only segments needed to decode: frame headers and coding tables.
       if (isSofMarker(marker) && payload.length >= 5) {
         height = payload.readUInt16BE(1);
         width = payload.readUInt16BE(3);
@@ -181,11 +207,8 @@ function stripJpegMetadata(bytes: Buffer): StrippedImageResult {
     // Re-emit ONLY orientation tag so image viewers keep upright display without leaking metadata.
     parts.push(buildOrientationOnlyApp1(orientation));
   }
-  parts.push(...kept);
-  const last = parts[parts.length - 1];
-  if (last.length < 2 || last[last.length - 2] !== 0xff || last[last.length - 1] !== 0xd9) {
-    parts.push(Buffer.from([0xff, 0xd9]));
-  }
+  // Everything after the first image's end marker (e.g. a second picture) is never copied.
+  parts.push(...kept, Buffer.from([0xff, 0xd9]));
 
   const swapped = orientation >= 5 && orientation <= 8;
   return {
@@ -274,17 +297,20 @@ function stripWebpMetadata(bytes: Buffer): StrippedImageResult {
   let height: number | null = null;
   let offset = 12;
 
-  while (offset + 8 <= bytes.length) {
+  // Bytes after the declared RIFF container are not part of the image.
+  const riffEnd = Math.min(bytes.length, 8 + bytes.readUInt32LE(4));
+
+  while (offset + 8 <= riffEnd) {
     const fourcc = bytes.toString('ascii', offset, offset + 4);
     const size = bytes.readUInt32LE(offset + 4);
     const padded = size + (size % 2);
-    if (offset + 8 + size > bytes.length) {
+    if (offset + 8 + size > riffEnd) {
       throw new AppError('VALIDATION_ERROR', 'WebP parçası eksik.');
     }
     const payloadStart = offset + 8;
     const payload = Buffer.from(bytes.subarray(payloadStart, payloadStart + size));
 
-    if (!STRIP_WEBP_CHUNKS.has(fourcc)) {
+    if (SAFE_WEBP_CHUNKS.has(fourcc)) {
       if (fourcc === 'VP8X' && payload.length >= 10) {
         // Clear ICC (0x20), EXIF (0x08), XMP (0x04) metadata flags.
         payload[0] &= ~0x2c;
@@ -333,7 +359,19 @@ export function validateAndStripImageMetadata(bytes: Buffer): StrippedImageResul
   if (!mime) {
     throw new AppError('VALIDATION_ERROR', 'Yalnız PNG, JPEG veya WebP görseli kabul edilir.');
   }
-  if (mime === 'image/jpeg') return stripJpegMetadata(bytes);
-  if (mime === 'image/png') return stripPngMetadata(bytes);
-  return stripWebpMetadata(bytes);
+  const result =
+    mime === 'image/jpeg'
+      ? stripJpegMetadata(bytes)
+      : mime === 'image/png'
+        ? stripPngMetadata(bytes)
+        : stripWebpMetadata(bytes);
+  for (const side of [result.width, result.height]) {
+    if (side === null || side < 1 || side > MAX_IMAGE_DIMENSION) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        `Görselin genişliği ve yüksekliği 1 ile ${MAX_IMAGE_DIMENSION} piksel arasında olmalıdır.`,
+      );
+    }
+  }
+  return result;
 }

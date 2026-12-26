@@ -91,6 +91,7 @@ export const OUTBOX_STATUSES = [
   'sent',
   'retry_scheduled',
   'failed',
+  'cancelled',
 ] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 

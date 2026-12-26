@@ -17,6 +17,8 @@ import {
   type TaskStatus,
 } from '@/lib/budget/budget-types';
 import styles from '@/app/components/community-budget.module.css';
+import { ConflictNotice } from '@/app/components/conflict-notice';
+import { useRecordForm, type RecordEdit, type RecordVersion } from '@/app/components/use-record-form';
 
 type DashboardData = {
   event: { id: string; slug: string; name: string };
@@ -51,6 +53,93 @@ function kurusToTlInput(cents: number): string {
 const todayDate = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
 
+type SponsorValues = {
+  name: string; category: string; websiteUrl: string; logoFileId: string; supportType: SponsorSupportType;
+  cashTl: string; inKindDescription: string; inKindTl: string; showOnPublicPage: boolean;
+};
+type ItemValues = {
+  direction: BudgetDirection; categoryId: string; title: string; plannedTl: string; actualTl: string;
+  itemDate: string; note: string;
+};
+type InventoryValues = { name: string; category: string; quantity: string; note: string };
+type CateringValues = { title: string; people: string; unitTl: string; itemDate: string; note: string };
+type TaskValues = { title: string; assigneeUserId: string; dueDate: string; status: TaskStatus; note: string };
+
+const emptySponsor = (): SponsorValues => ({
+  name: '', category: '', websiteUrl: '', logoFileId: '', supportType: 'cash', cashTl: '0',
+  inKindDescription: '', inKindTl: '0', showOnPublicPage: true,
+});
+const emptyItem = (): ItemValues => ({
+  direction: 'expense', categoryId: '', title: '', plannedTl: '0', actualTl: '0', itemDate: todayDate(), note: '',
+});
+const emptyInventory = (): InventoryValues => ({ name: '', category: '', quantity: '1', note: '' });
+const emptyCatering = (): CateringValues => ({ title: '', people: '10', unitTl: '0', itemDate: todayDate(), note: '' });
+const emptyTask = (): TaskValues => ({ title: '', assigneeUserId: '', dueDate: '', status: 'todo', note: '' });
+
+const sponsorVersion = (sp: SponsorRecord): RecordVersion<SponsorValues> => ({
+  revision: sp.revision,
+  values: {
+    name: sp.name, category: sp.category, websiteUrl: sp.websiteUrl ?? '', logoFileId: sp.logoFileId ?? '',
+    supportType: sp.supportType, cashTl: kurusToTlInput(sp.cashAmountCents),
+    inKindDescription: sp.inKindDescription, inKindTl: kurusToTlInput(sp.inKindValueCents),
+    showOnPublicPage: sp.showOnPublicPage,
+  },
+});
+const itemVersion = (item: BudgetItemRecord): RecordVersion<ItemValues> => ({
+  revision: item.revision,
+  values: {
+    direction: item.direction, categoryId: item.categoryId ?? '', title: item.title,
+    plannedTl: kurusToTlInput(item.plannedAmountCents), actualTl: kurusToTlInput(item.actualAmountCents),
+    itemDate: item.itemDate, note: item.note,
+  },
+});
+const inventoryVersion = (i: InventoryItemRecord): RecordVersion<InventoryValues> => ({
+  revision: i.revision,
+  values: { name: i.name, category: i.category, quantity: String(i.totalQuantity), note: i.note },
+});
+const cateringVersion = (c: CateringItemRecord): RecordVersion<CateringValues> => ({
+  revision: c.revision,
+  values: {
+    title: c.title, people: String(c.personCount), unitTl: kurusToTlInput(c.unitAmountCents),
+    itemDate: c.itemDate, note: c.note,
+  },
+});
+const taskVersion = (t: OrganizerTaskRecord): RecordVersion<TaskValues> => ({
+  revision: t.revision,
+  values: {
+    title: t.title, assigneeUserId: t.assigneeUserId ?? '', dueDate: t.dueDate ?? '', status: t.status, note: t.note,
+  },
+});
+
+const SUPPORT_LABELS: Record<string, string> = { cash: 'Nakdi', in_kind: 'Ayni', both: 'Nakdi ve ayni' };
+const TASK_STATUS_LABELS: Record<string, string> = { todo: 'Yapılacak', doing: 'Devam ediyor', done: 'Tamamlandı' };
+const ENTITY_LABELS: Record<string, string> = {
+  category: 'Kategori', sponsor: 'Sponsor', budget_item: 'Bütçe kalemi', inventory_item: 'Ekipman',
+  inventory_allocation: 'Ekipman tahsisi', catering: 'Yemek ve ikram', task: 'Görev',
+};
+const HISTORY_ACTION_LABELS: Record<string, string> = {
+  created: 'Oluşturuldu', updated: 'Güncellendi', deleted: 'Silindi', returned: 'İade alındı',
+};
+
+const SPONSOR_FIELD_LABELS = {
+  name: 'Sponsor adı', category: 'Kategori', websiteUrl: 'Web bağlantısı', logoFileId: 'Logo',
+  supportType: 'Destek türü', cashTl: 'Nakdi tutar (TL)', inKindDescription: 'Ayni destek açıklaması',
+  inKindTl: 'Ayni destek değeri (TL)', showOnPublicPage: 'Etkinlik sayfasında göster',
+};
+const ITEM_FIELD_LABELS = {
+  direction: 'Tür', categoryId: 'Kategori', title: 'Başlık', plannedTl: 'Planlanan (TL)',
+  actualTl: 'Gerçekleşen (TL)', itemDate: 'Tarih', note: 'Not',
+};
+const INVENTORY_FIELD_LABELS = { name: 'Ekipman adı', category: 'Kategori', quantity: 'Toplam adet', note: 'Not' };
+const CATERING_FIELD_LABELS = {
+  title: 'Başlık', people: 'Kişi sayısı', unitTl: 'Birim tutar (TL)', itemDate: 'Tarih', note: 'Not',
+};
+const TASK_FIELD_LABELS = {
+  title: 'Görev başlığı', assigneeUserId: 'Sorumlu', dueDate: 'Son tarih', status: 'Durum', note: 'Not',
+};
+
+type RecordForm<T extends Record<string, unknown>> = ReturnType<typeof useRecordForm<T>>;
+
 export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial: DashboardData }) {
   const [data, setData] = useState(initial);
   const [tab, setTab] = useState<TabKey>('summary');
@@ -62,37 +151,13 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
   const [catName, setCatName] = useState('');
   const [catKind, setCatKind] = useState<BudgetDirection>('expense');
 
-  // Sponsor form state (preserved on error / 409 / failed logo upload!)
-  const [spEditId, setSpEditId] = useState<string | null>(null);
-  const [spEditRev, setSpEditRev] = useState(1);
-  const [spName, setSpName] = useState('');
-  const [spCategory, setSpCategory] = useState('');
-  const [spWebsite, setSpWebsite] = useState('');
-  const [spLogoId, setSpLogoId] = useState<string | null>(null);
-  const [spLogoUrl, setSpLogoUrl] = useState<string | null>(null);
-  const [spSupportType, setSpSupportType] = useState<SponsorSupportType>('cash');
-  const [spCashTl, setSpCashTl] = useState('0');
-  const [spInKindDesc, setSpInKindDesc] = useState('');
-  const [spInKindTl, setSpInKindTl] = useState('0');
-  const [spPublic, setSpPublic] = useState(true);
+  // Forms keep typed values on failure; see useRecordForm for save conflicts.
+  const sponsorForm = useRecordForm<SponsorValues>(emptySponsor);
+  const itemForm = useRecordForm<ItemValues>(emptyItem);
+  const inventoryForm = useRecordForm<InventoryValues>(emptyInventory);
+  const cateringForm = useRecordForm<CateringValues>(emptyCatering);
+  const taskForm = useRecordForm<TaskValues>(emptyTask);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-
-  // Budget item form state
-  const [itemEditId, setItemEditId] = useState<string | null>(null);
-  const [itemEditRev, setItemEditRev] = useState(1);
-  const [itemDir, setItemDir] = useState<BudgetDirection>('expense');
-  const [itemCatId, setItemCatId] = useState('');
-  const [itemTitle, setItemTitle] = useState('');
-  const [itemPlannedTl, setItemPlannedTl] = useState('0');
-  const [itemActualTl, setItemActualTl] = useState('0');
-  const [itemDate, setItemDate] = useState(todayDate());
-  const [itemNote, setItemNote] = useState('');
-
-  // Inventory item form state
-  const [invName, setInvName] = useState('');
-  const [invCat, setInvCat] = useState('');
-  const [invQty, setInvQty] = useState('1');
-  const [invNote, setInvNote] = useState('');
 
   // Allocation form state
   const [allocItemId, setAllocItemId] = useState(initial.inventory[0]?.id ?? '');
@@ -104,29 +169,17 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
   const [allocEnds, setAllocEnds] = useState('');
   const [allocNote, setAllocNote] = useState('');
 
-  // Catering form state
-  const [cateringTitle, setCateringTitle] = useState('');
-  const [cateringPeople, setCateringPeople] = useState('10');
-  const [cateringUnitTl, setCateringUnitTl] = useState('0');
-  const [cateringDate, setCateringDate] = useState(todayDate());
-  const [cateringNote, setCateringNote] = useState('');
-
-  // Organizer task form state
-  const [taskTitle, setTaskTitle] = useState('');
-  const [taskAssignee, setTaskAssignee] = useState('');
-  const [taskDue, setTaskDue] = useState('');
-  const [taskStatus, setTaskStatus] = useState<TaskStatus>('todo');
-  const [taskNote, setTaskNote] = useState('');
-
-  async function refresh() {
+  async function refresh(): Promise<DashboardData | null> {
     const res = await fetch(`/api/events/${encodeURIComponent(slug)}/budget`, { cache: 'no-store' });
-    if (!res.ok) return;
+    if (!res.ok) return null;
     const next = (await res.json()) as DashboardData;
     setData(next);
     if (!allocItemId && next.inventory[0]) setAllocItemId(next.inventory[0].id);
     if (!allocTeamId && next.teams[0]) setAllocTeamId(next.teams[0].id);
+    return next;
   }
 
+  /** Returns the freshly loaded data after a failure, so the caller can show what changed. */
   async function postAction(payload: Record<string, unknown>, successMsg: string) {
     setError('');
     setSuccess('');
@@ -138,16 +191,160 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(json?.error?.message || 'İşlem tamamlanamadı.');
+      if (!res.ok) {
+        const fresh = res.status === 409 || res.status === 404 ? await refresh() : null;
+        setError(json?.error?.message || 'İşlem tamamlanamadı.');
+        return { ok: false as const, fresh };
+      }
       await refresh();
       setSuccess(successMsg);
-      return true;
+      return { ok: true as const, fresh: null };
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.');
-      return false;
+      return { ok: false as const, fresh: null };
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveRecord<T extends Record<string, unknown>>(
+    form: RecordForm<T>,
+    values: T,
+    edit: RecordEdit<T> | null,
+    toPayload: (values: T) => Record<string, unknown>,
+    find: (fresh: DashboardData, id: string) => RecordVersion<T> | null,
+    successMsg: string,
+  ) {
+    let payload: Record<string, unknown>;
+    try {
+      payload = { ...toPayload(values), ...(edit ? { id: edit.id, revision: edit.revision } : {}) };
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Tutar geçersiz.');
+      return;
+    }
+    const result = await postAction(payload, successMsg);
+    if (result.ok) form.reset();
+    else if (edit && result.fresh) form.detectConflict(edit, find(result.fresh, edit.id));
+  }
+
+  const found = <R extends { id: string }, T>(list: R[], id: string, version: (row: R) => RecordVersion<T>) => {
+    const row = list.find((r) => r.id === id);
+    return row ? version(row) : null;
+  };
+
+  const saveSponsorForm = (values = sponsorForm.values, edit = sponsorForm.edit) =>
+    saveRecord(
+      sponsorForm, values, edit,
+      (v) => ({
+        action: 'save_sponsor',
+        name: v.name,
+        category: v.category,
+        websiteUrl: v.websiteUrl || null,
+        logoFileId: v.logoFileId || null,
+        supportType: v.supportType,
+        cashAmountCents: v.supportType === 'in_kind' ? 0 : parseTlToKurus(v.cashTl, 'Nakdi tutar'),
+        inKindDescription: v.inKindDescription,
+        inKindValueCents: v.supportType === 'cash' ? 0 : parseTlToKurus(v.inKindTl || '0', 'Ayni destek değeri'),
+        showOnPublicPage: v.showOnPublicPage,
+      }),
+      (fresh, id) => found(fresh.sponsors, id, sponsorVersion),
+      edit ? 'Sponsor güncellendi.' : 'Sponsor eklendi.',
+    );
+
+  const saveItemForm = (values = itemForm.values, edit = itemForm.edit) =>
+    saveRecord(
+      itemForm, values, edit,
+      (v) => ({
+        action: 'save_item',
+        direction: v.direction,
+        categoryId: v.categoryId || null,
+        title: v.title,
+        plannedAmountCents: parseTlToKurus(v.plannedTl, 'Planlanan tutar'),
+        actualAmountCents: parseTlToKurus(v.actualTl, 'Gerçekleşen tutar'),
+        itemDate: v.itemDate,
+        note: v.note,
+      }),
+      (fresh, id) => found(fresh.items, id, itemVersion),
+      edit ? 'Bütçe kalemi güncellendi.' : 'Bütçe kalemi eklendi.',
+    );
+
+  const saveInventoryForm = (values = inventoryForm.values, edit = inventoryForm.edit) =>
+    saveRecord(
+      inventoryForm, values, edit,
+      (v) => ({
+        action: 'save_inventory', name: v.name, category: v.category, totalQuantity: Number(v.quantity), note: v.note,
+      }),
+      (fresh, id) => found(fresh.inventory, id, inventoryVersion),
+      edit ? 'Ekipman güncellendi.' : 'Ekipman eklendi.',
+    );
+
+  const saveCateringForm = (values = cateringForm.values, edit = cateringForm.edit) =>
+    saveRecord(
+      cateringForm, values, edit,
+      (v) => ({
+        action: 'save_catering',
+        title: v.title,
+        personCount: Number(v.people),
+        unitAmountCents: parseTlToKurus(v.unitTl, 'Birim tutar'),
+        itemDate: v.itemDate,
+        note: v.note,
+      }),
+      (fresh, id) => found(fresh.catering, id, cateringVersion),
+      edit ? 'Yemek/ikram güncellendi.' : 'Yemek/ikram eklendi.',
+    );
+
+  const saveTaskForm = (values = taskForm.values, edit = taskForm.edit) =>
+    saveRecord(
+      taskForm, values, edit,
+      (v) => ({
+        action: 'save_task',
+        title: v.title,
+        assigneeUserId: v.assigneeUserId || null,
+        dueDate: v.dueDate || null,
+        status: v.status,
+        note: v.note,
+      }),
+      (fresh, id) => found(fresh.tasks, id, taskVersion),
+      edit ? 'Görev güncellendi.' : 'Görev eklendi.',
+    );
+
+  function conflictFor<T extends Record<string, unknown>>(
+    form: RecordForm<T>,
+    labels: Record<keyof T & string, string>,
+    save: (values: T, edit: RecordEdit<T>) => void,
+    format?: (key: keyof T & string, value: unknown) => string,
+  ) {
+    if (!form.conflict) return null;
+    return (
+      <ConflictNotice
+        mine={form.values}
+        current={form.conflict.current?.values ?? null}
+        labels={labels}
+        format={format}
+        busy={busy}
+        onSaveMine={() => {
+          const next = form.mergeMine();
+          if (next) save(next.values, next.edit);
+        }}
+        onTakeCurrent={() => form.takeCurrent()}
+        onUseAsNew={() => form.useAsNew()}
+      />
+    );
+  }
+
+  const cancelButton = <T extends Record<string, unknown>>(form: RecordForm<T>, onCancel = form.reset) =>
+    form.edit && (
+      <button type="button" className="btn btn-ghost" onClick={onCancel}>
+        Vazgeç
+      </button>
+    );
+
+  /** An uploaded logo that no sponsor uses is removed as soon as the form lets go of it. */
+  function discardLogo(fileId: string) {
+    if (!fileId || data.sponsors.some((s) => s.logoFileId === fileId)) return;
+    void fetch(`/api/events/${encodeURIComponent(slug)}/social/media?fileId=${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+    });
   }
 
   async function handleLogoUpload(event: ChangeEvent<HTMLInputElement>) {
@@ -168,8 +365,8 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error?.message || 'Logo yüklenemedi.');
-      setSpLogoId(json.id);
-      setSpLogoUrl(json.url);
+      discardLogo(sponsorForm.values.logoFileId);
+      sponsorForm.set({ logoFileId: json.id });
       setSuccess('Sponsor logosu yüklendi. Formdaki bilgileriniz korunuyor.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Logo yüklenemedi.');
@@ -178,79 +375,8 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
     }
   }
 
-  function resetSponsorForm() {
-    setSpEditId(null);
-    setSpEditRev(1);
-    setSpName('');
-    setSpCategory('');
-    setSpWebsite('');
-    setSpLogoId(null);
-    setSpLogoUrl(null);
-    setSpSupportType('cash');
-    setSpCashTl('0');
-    setSpInKindDesc('');
-    setSpInKindTl('0');
-    setSpPublic(true);
-  }
-
-  async function submitSponsor(e: FormEvent) {
-    e.preventDefault();
-    try {
-      const cashAmountCents = spSupportType === 'in_kind' ? 0 : parseTlToKurus(spCashTl, 'Nakdi tutar');
-      const inKindValueCents =
-        spSupportType === 'cash' ? 0 : parseTlToKurus(spInKindTl || '0', 'Ayni destek değeri');
-      const ok = await postAction(
-        {
-          action: 'save_sponsor',
-          ...(spEditId ? { id: spEditId, revision: spEditRev } : {}),
-          name: spName,
-          category: spCategory,
-          websiteUrl: spWebsite || null,
-          logoFileId: spLogoId,
-          supportType: spSupportType,
-          cashAmountCents,
-          inKindDescription: spInKindDesc,
-          inKindValueCents,
-          showOnPublicPage: spPublic,
-        },
-        spEditId ? 'Sponsor güncellendi.' : 'Sponsor eklendi.',
-      );
-      if (ok) resetSponsorForm();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sponsor tutarı geçersiz.');
-    }
-  }
-
-  async function submitBudgetItem(e: FormEvent) {
-    e.preventDefault();
-    try {
-      const plannedAmountCents = parseTlToKurus(itemPlannedTl, 'Planlanan tutar');
-      const actualAmountCents = parseTlToKurus(itemActualTl, 'Gerçekleşen tutar');
-      const ok = await postAction(
-        {
-          action: 'save_item',
-          ...(itemEditId ? { id: itemEditId, revision: itemEditRev } : {}),
-          direction: itemDir,
-          categoryId: itemCatId || null,
-          title: itemTitle,
-          plannedAmountCents,
-          actualAmountCents,
-          itemDate,
-          note: itemNote,
-        },
-        itemEditId ? 'Bütçe kalemi güncellendi.' : 'Bütçe kalemi eklendi.',
-      );
-      if (ok) {
-        setItemEditId(null);
-        setItemTitle('');
-        setItemPlannedTl('0');
-        setItemActualTl('0');
-        setItemNote('');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Tutar geçersiz.');
-    }
-  }
+  const logoUrl = (fileId: string) =>
+    `/api/events/${encodeURIComponent(slug)}/sponsors/logo/${encodeURIComponent(fileId)}`;
 
   const tabs: { key: TabKey; label: string }[] = [
     { key: 'summary', label: 'Maliyet raporu' },
@@ -268,7 +394,7 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
         <div>
           <h1 className={styles.pageTitle}>Sponsor, envanter ve bütçe</h1>
           <p className={styles.pageLead}>
-            {data.event.name} · Tüm tutarlar kuruş duyarlılığında tutulur; hakedişler doğrudan W03 kaydından okunur.
+            {data.event.name} · Tüm tutarlar kuruş duyarlılığında tutulur; hakedişler eğitim kayıtlarından okunur.
           </p>
         </div>
         <a
@@ -377,44 +503,44 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
       {tab === 'sponsors' && (
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>
-            {spEditId ? 'Sponsoru düzenle' : 'Yeni sponsor ekle'}
+            {sponsorForm.edit ? 'Sponsoru düzenle' : 'Yeni sponsor ekle'}
           </h2>
-          <form className={styles.formGrid} onSubmit={submitSponsor}>
+          <form className={styles.formGrid} onSubmit={(e) => { e.preventDefault(); void saveSponsorForm(); }}>
             <label className={styles.field}>
               Sponsor adı
-              <input className={styles.input} required maxLength={150} value={spName} onChange={(e) => setSpName(e.target.value)} />
+              <input className={styles.input} required maxLength={150} value={sponsorForm.values.name} onChange={(e) => sponsorForm.set({ name: e.target.value })} />
             </label>
             <label className={styles.field}>
               Kategori
-              <input className={styles.input} maxLength={100} value={spCategory} onChange={(e) => setSpCategory(e.target.value)} placeholder="Örn. Altın" />
+              <input className={styles.input} maxLength={100} value={sponsorForm.values.category} onChange={(e) => sponsorForm.set({ category: e.target.value })} placeholder="Örn. Altın" />
             </label>
             <label className={styles.field}>
               Web bağlantısı (https)
-              <input className={styles.input} type="url" maxLength={500} value={spWebsite} onChange={(e) => setSpWebsite(e.target.value)} placeholder="https://..." />
+              <input className={styles.input} type="url" maxLength={500} value={sponsorForm.values.websiteUrl} onChange={(e) => sponsorForm.set({ websiteUrl: e.target.value })} placeholder="https://..." />
             </label>
             <label className={styles.field}>
               Destek türü
-              <select className={styles.select} value={spSupportType} onChange={(e) => setSpSupportType(e.target.value as SponsorSupportType)}>
+              <select className={styles.select} value={sponsorForm.values.supportType} onChange={(e) => sponsorForm.set({ supportType: e.target.value as SponsorSupportType })}>
                 <option value="cash">Nakdi</option>
                 <option value="in_kind">Ayni</option>
                 <option value="both">Nakdi ve ayni</option>
               </select>
             </label>
-            {spSupportType !== 'in_kind' && (
+            {sponsorForm.values.supportType !== 'in_kind' && (
               <label className={styles.field}>
                 Nakdi tutar (TL)
-                <input className={styles.input} type="text" required value={spCashTl} onChange={(e) => setSpCashTl(e.target.value)} />
+                <input className={styles.input} type="text" required value={sponsorForm.values.cashTl} onChange={(e) => sponsorForm.set({ cashTl: e.target.value })} />
               </label>
             )}
-            {spSupportType !== 'cash' && (
+            {sponsorForm.values.supportType !== 'cash' && (
               <>
                 <label className={styles.field}>
                   Ayni destek tahmini değeri (TL)
-                  <input className={styles.input} type="text" value={spInKindTl} onChange={(e) => setSpInKindTl(e.target.value)} />
+                  <input className={styles.input} type="text" value={sponsorForm.values.inKindTl} onChange={(e) => sponsorForm.set({ inKindTl: e.target.value })} />
                 </label>
                 <label className={`${styles.field} ${styles.fieldWide}`}>
                   Ayni destek açıklaması
-                  <textarea className={styles.textarea} required maxLength={1000} value={spInKindDesc} onChange={(e) => setSpInKindDesc(e.target.value)} />
+                  <textarea className={styles.textarea} required maxLength={1000} value={sponsorForm.values.inKindDescription} onChange={(e) => sponsorForm.set({ inKindDescription: e.target.value })} />
                 </label>
               </>
             )}
@@ -423,23 +549,24 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
               <input className={styles.input} type="file" accept="image/png,image/jpeg,image/webp" disabled={uploadingLogo} onChange={handleLogoUpload} />
             </label>
             <label className={styles.checkboxLabel} style={{ alignSelf: 'end' }}>
-              <input type="checkbox" checked={spPublic} onChange={(e) => setSpPublic(e.target.checked)} />
+              <input type="checkbox" checked={sponsorForm.values.showOnPublicPage} onChange={(e) => sponsorForm.set({ showOnPublicPage: e.target.checked })} />
               Etkinlik sayfasında göster (tutar gizli kalır)
             </label>
-            {spLogoUrl && (
+            {sponsorForm.values.logoFileId && (
               <div className={styles.fieldWide}>
-                <img className={styles.sponsorThumb} src={spLogoUrl} alt="Seçili logo" width={64} height={40} />
+                <img className={styles.sponsorThumb} src={logoUrl(sponsorForm.values.logoFileId)} alt="Seçili logo" width={64} height={40} />
               </div>
             )}
+            {conflictFor(sponsorForm, SPONSOR_FIELD_LABELS, (v, e) => void saveSponsorForm(v, e), (key, value) => {
+              if (key === 'supportType') return SUPPORT_LABELS[String(value)];
+              if (key === 'logoFileId') return value ? (value === sponsorForm.values.logoFileId ? 'Seçtiğiniz logo' : 'Kayıtlı logo') : 'Logo yok';
+              return typeof value === 'boolean' ? (value ? 'Evet' : 'Hayır') : String(value) || '(boş)';
+            })}
             <div className={`${styles.actions} ${styles.fieldWide}`}>
               <button type="submit" className="btn btn-primary" disabled={busy || uploadingLogo}>
-                {uploadingLogo ? 'Logo yükleniyor...' : spEditId ? 'Sponsoru güncelle' : 'Sponsor ekle'}
+                {uploadingLogo ? 'Logo yükleniyor...' : sponsorForm.edit ? 'Sponsoru güncelle' : 'Sponsor ekle'}
               </button>
-              {spEditId && (
-                <button type="button" className="btn btn-ghost" onClick={resetSponsorForm}>
-                  Vazgeç
-                </button>
-              )}
+              {cancelButton(sponsorForm, () => { discardLogo(sponsorForm.values.logoFileId); sponsorForm.reset(); })}
             </div>
           </form>
 
@@ -462,18 +589,8 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
                       type="button"
                       className={`btn btn-ghost ${styles.btnSmall}`}
                       onClick={() => {
-                        setSpEditId(sp.id);
-                        setSpEditRev(sp.revision);
-                        setSpName(sp.name);
-                        setSpCategory(sp.category);
-                        setSpWebsite(sp.websiteUrl ?? '');
-                        setSpLogoId(sp.logoFileId);
-                        setSpLogoUrl(sp.logoUrl);
-                        setSpSupportType(sp.supportType);
-                        setSpCashTl(kurusToTlInput(sp.cashAmountCents));
-                        setSpInKindDesc(sp.inKindDescription);
-                        setSpInKindTl(kurusToTlInput(sp.inKindValueCents));
-                        setSpPublic(sp.showOnPublicPage);
+                        discardLogo(sponsorForm.values.logoFileId);
+                        sponsorForm.start(sp.id, sponsorVersion(sp));
                       }}
                     >
                       Düzenle
@@ -533,54 +650,55 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
           </form>
 
           <h2 className={styles.panelTitle}>
-            {itemEditId ? 'Bütçe kalemini düzenle' : 'Yeni gelir / gider kalemi'}
+            {itemForm.edit ? 'Bütçe kalemini düzenle' : 'Yeni gelir / gider kalemi'}
           </h2>
-          <form className={styles.formGrid} onSubmit={submitBudgetItem}>
+          <form className={styles.formGrid} onSubmit={(e) => { e.preventDefault(); void saveItemForm(); }}>
             <label className={styles.field}>
               Tür
-              <select className={styles.select} value={itemDir} onChange={(e) => { setItemDir(e.target.value as BudgetDirection); setItemCatId(''); }}>
+              <select className={styles.select} value={itemForm.values.direction} onChange={(e) => itemForm.set({ direction: e.target.value as BudgetDirection, categoryId: '' })}>
                 <option value="expense">Gider</option>
                 <option value="income">Gelir</option>
               </select>
             </label>
             <label className={styles.field}>
               Kategori
-              <select className={styles.select} value={itemCatId} onChange={(e) => setItemCatId(e.target.value)}>
+              <select className={styles.select} value={itemForm.values.categoryId} onChange={(e) => itemForm.set({ categoryId: e.target.value })}>
                 <option value="">Seçilmedi (Diğer)</option>
-                {data.categories.filter((c) => c.kind === itemDir).map((c) => (
+                {data.categories.filter((c) => c.kind === itemForm.values.direction).map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
             </label>
             <label className={styles.field}>
               Başlık
-              <input className={styles.input} required maxLength={200} value={itemTitle} onChange={(e) => setItemTitle(e.target.value)} />
+              <input className={styles.input} required maxLength={200} value={itemForm.values.title} onChange={(e) => itemForm.set({ title: e.target.value })} />
             </label>
             <label className={styles.field}>
               Planlanan (TL)
-              <input className={styles.input} required value={itemPlannedTl} onChange={(e) => setItemPlannedTl(e.target.value)} />
+              <input className={styles.input} required value={itemForm.values.plannedTl} onChange={(e) => itemForm.set({ plannedTl: e.target.value })} />
             </label>
             <label className={styles.field}>
               Gerçekleşen (TL)
-              <input className={styles.input} required value={itemActualTl} onChange={(e) => setItemActualTl(e.target.value)} />
+              <input className={styles.input} required value={itemForm.values.actualTl} onChange={(e) => itemForm.set({ actualTl: e.target.value })} />
             </label>
             <label className={styles.field}>
               Tarih
-              <input className={styles.input} type="date" required value={itemDate} onChange={(e) => setItemDate(e.target.value)} />
+              <input className={styles.input} type="date" required value={itemForm.values.itemDate} onChange={(e) => itemForm.set({ itemDate: e.target.value })} />
             </label>
             <label className={`${styles.field} ${styles.fieldWide}`}>
               Not
-              <input className={styles.input} maxLength={1000} value={itemNote} onChange={(e) => setItemNote(e.target.value)} />
+              <input className={styles.input} maxLength={1000} value={itemForm.values.note} onChange={(e) => itemForm.set({ note: e.target.value })} />
             </label>
+            {conflictFor(itemForm, ITEM_FIELD_LABELS, (v, e) => void saveItemForm(v, e), (key, value) => {
+              if (key === 'direction') return value === 'income' ? 'Gelir' : 'Gider';
+              if (key === 'categoryId') return data.categories.find((c) => c.id === value)?.name ?? 'Seçilmedi';
+              return String(value) || '(boş)';
+            })}
             <div className={styles.actions}>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                {itemEditId ? 'Kalemi güncelle' : 'Kalem ekle'}
+                {itemForm.edit ? 'Kalemi güncelle' : 'Kalem ekle'}
               </button>
-              {itemEditId && (
-                <button type="button" className="btn btn-ghost" onClick={() => setItemEditId(null)}>
-                  Vazgeç
-                </button>
-              )}
+              {cancelButton(itemForm)}
             </div>
           </form>
 
@@ -609,17 +727,7 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
                         <button
                           type="button"
                           className={`btn btn-ghost ${styles.btnSmall}`}
-                          onClick={() => {
-                            setItemEditId(item.id);
-                            setItemEditRev(item.revision);
-                            setItemDir(item.direction);
-                            setItemCatId(item.categoryId ?? '');
-                            setItemTitle(item.title);
-                            setItemPlannedTl(kurusToTlInput(item.plannedAmountCents));
-                            setItemActualTl(kurusToTlInput(item.actualAmountCents));
-                            setItemDate(item.itemDate);
-                            setItemNote(item.note);
-                          }}
+                          onClick={() => itemForm.start(item.id, itemVersion(item))}
                         >
                           Düzenle
                         </button>
@@ -643,45 +751,56 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
 
       {tab === 'inventory' && (
         <section className={styles.panel}>
-          <h2 className={styles.panelTitle}>Yeni ekipman</h2>
+          <h2 className={styles.panelTitle}>{inventoryForm.edit ? 'Ekipmanı düzenle' : 'Yeni ekipman'}</h2>
           <form
             className={styles.formGrid}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const ok = await postAction(
-                { action: 'save_inventory', name: invName, category: invCat, totalQuantity: Number(invQty), note: invNote },
-                'Ekipman eklendi.',
-              );
-              if (ok) {
-                setInvName('');
-                setInvCat('');
-                setInvQty('1');
-                setInvNote('');
-              }
-            }}
+            onSubmit={(e) => { e.preventDefault(); void saveInventoryForm(); }}
           >
             <label className={styles.field}>
               Ekipman adı
-              <input className={styles.input} required maxLength={150} value={invName} onChange={(e) => setInvName(e.target.value)} />
+              <input className={styles.input} required maxLength={150} value={inventoryForm.values.name} onChange={(e) => inventoryForm.set({ name: e.target.value })} />
             </label>
             <label className={styles.field}>
               Kategori
-              <input className={styles.input} maxLength={100} value={invCat} onChange={(e) => setInvCat(e.target.value)} />
+              <input className={styles.input} maxLength={100} value={inventoryForm.values.category} onChange={(e) => inventoryForm.set({ category: e.target.value })} />
             </label>
             <label className={styles.field}>
               Toplam adet
-              <input className={styles.input} type="number" min={1} max={100000} required value={invQty} onChange={(e) => setInvQty(e.target.value)} />
+              <input className={styles.input} type="number" min={1} max={100000} required value={inventoryForm.values.quantity} onChange={(e) => inventoryForm.set({ quantity: e.target.value })} />
             </label>
             <label className={styles.field}>
               Not
-              <input className={styles.input} maxLength={1000} value={invNote} onChange={(e) => setInvNote(e.target.value)} />
+              <input className={styles.input} maxLength={1000} value={inventoryForm.values.note} onChange={(e) => inventoryForm.set({ note: e.target.value })} />
             </label>
+            {conflictFor(inventoryForm, INVENTORY_FIELD_LABELS, (v, e) => void saveInventoryForm(v, e))}
             <div className={styles.actions}>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                Ekipman ekle
+                {inventoryForm.edit ? 'Ekipmanı güncelle' : 'Ekipman ekle'}
               </button>
+              {cancelButton(inventoryForm)}
             </div>
           </form>
+
+          <div className={styles.cardList}>
+            {data.inventory.map((i) => (
+              <article key={i.id} className={styles.card}>
+                <div className={styles.headerRow}>
+                  <div>
+                    <strong>{i.name}</strong>
+                    <div className={styles.metaRow}>
+                      {i.category && <span>{i.category}</span>}
+                      <span>{i.totalQuantity} adet</span>
+                      {i.note && <span>{i.note}</span>}
+                    </div>
+                  </div>
+                  <button type="button" className={`btn btn-ghost ${styles.btnSmall}`}
+                    onClick={() => inventoryForm.start(i.id, inventoryVersion(i))}>
+                    Düzenle
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
 
           <h2 className={styles.panelTitle}>Ekipman tahsis et</h2>
           <form
@@ -800,54 +919,37 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
 
       {tab === 'catering' && (
         <section className={styles.panel}>
-          <h2 className={styles.panelTitle}>Yemek ve ikram kaydı</h2>
+          <h2 className={styles.panelTitle}>{cateringForm.edit ? 'Yemek ve ikram kaydını düzenle' : 'Yemek ve ikram kaydı'}</h2>
           <form
             className={styles.formGrid}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                const unitAmountCents = parseTlToKurus(cateringUnitTl, 'Birim tutar');
-                const ok = await postAction(
-                  {
-                    action: 'save_catering',
-                    title: cateringTitle,
-                    personCount: Number(cateringPeople),
-                    unitAmountCents,
-                    itemDate: cateringDate,
-                    note: cateringNote,
-                  },
-                  'Yemek/ikram eklendi.',
-                );
-                if (ok) {
-                  setCateringTitle('');
-                  setCateringUnitTl('0');
-                  setCateringNote('');
-                }
-              } catch (err) {
-                setError(err instanceof Error ? err.message : 'Birim tutar geçersiz.');
-              }
-            }}
+            onSubmit={(e) => { e.preventDefault(); void saveCateringForm(); }}
           >
             <label className={styles.field}>
               Başlık
-              <input className={styles.input} required maxLength={200} value={cateringTitle} onChange={(e) => setCateringTitle(e.target.value)} />
+              <input className={styles.input} required maxLength={200} value={cateringForm.values.title} onChange={(e) => cateringForm.set({ title: e.target.value })} />
             </label>
             <label className={styles.field}>
               Kişi sayısı
-              <input className={styles.input} type="number" min={1} max={100000} required value={cateringPeople} onChange={(e) => setCateringPeople(e.target.value)} />
+              <input className={styles.input} type="number" min={1} max={100000} required value={cateringForm.values.people} onChange={(e) => cateringForm.set({ people: e.target.value })} />
             </label>
             <label className={styles.field}>
               Birim tutar (TL)
-              <input className={styles.input} required value={cateringUnitTl} onChange={(e) => setCateringUnitTl(e.target.value)} />
+              <input className={styles.input} required value={cateringForm.values.unitTl} onChange={(e) => cateringForm.set({ unitTl: e.target.value })} />
             </label>
             <label className={styles.field}>
               Tarih
-              <input className={styles.input} type="date" required value={cateringDate} onChange={(e) => setCateringDate(e.target.value)} />
+              <input className={styles.input} type="date" required value={cateringForm.values.itemDate} onChange={(e) => cateringForm.set({ itemDate: e.target.value })} />
             </label>
+            <label className={styles.field}>
+              Not
+              <input className={styles.input} maxLength={1000} value={cateringForm.values.note} onChange={(e) => cateringForm.set({ note: e.target.value })} />
+            </label>
+            {conflictFor(cateringForm, CATERING_FIELD_LABELS, (v, e) => void saveCateringForm(v, e))}
             <div className={styles.actions}>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                Ekle
+                {cateringForm.edit ? 'Kaydı güncelle' : 'Ekle'}
               </button>
+              {cancelButton(cateringForm)}
             </div>
           </form>
 
@@ -875,6 +977,13 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
                       <button
                         type="button"
                         className={`btn btn-ghost ${styles.btnSmall}`}
+                        onClick={() => cateringForm.start(c.id, cateringVersion(c))}
+                      >
+                        Düzenle
+                      </button>{' '}
+                      <button
+                        type="button"
+                        className={`btn btn-ghost ${styles.btnSmall}`}
                         disabled={busy}
                         onClick={() => void postAction({ action: 'delete_catering', id: c.id }, 'Kayıt silindi.')}
                       >
@@ -891,35 +1000,18 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
 
       {tab === 'tasks' && (
         <section className={styles.panel}>
-          <h2 className={styles.panelTitle}>Organizatör görevleri</h2>
+          <h2 className={styles.panelTitle}>{taskForm.edit ? 'Görevi düzenle' : 'Organizatör görevleri'}</h2>
           <form
             className={styles.formGrid}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const ok = await postAction(
-                {
-                  action: 'save_task',
-                  title: taskTitle,
-                  assigneeUserId: taskAssignee || null,
-                  dueDate: taskDue || null,
-                  status: taskStatus,
-                  note: taskNote,
-                },
-                'Görev eklendi.',
-              );
-              if (ok) {
-                setTaskTitle('');
-                setTaskNote('');
-              }
-            }}
+            onSubmit={(e) => { e.preventDefault(); void saveTaskForm(); }}
           >
             <label className={styles.field}>
               Görev başlığı
-              <input className={styles.input} required maxLength={200} value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
+              <input className={styles.input} required maxLength={200} value={taskForm.values.title} onChange={(e) => taskForm.set({ title: e.target.value })} />
             </label>
             <label className={styles.field}>
               Sorumlu organizatör
-              <select className={styles.select} value={taskAssignee} onChange={(e) => setTaskAssignee(e.target.value)}>
+              <select className={styles.select} value={taskForm.values.assigneeUserId} onChange={(e) => taskForm.set({ assigneeUserId: e.target.value })}>
                 <option value="">Atanmadı</option>
                 {data.organizers.map((o) => (
                   <option key={o.userId} value={o.userId}>{o.name}</option>
@@ -928,20 +1020,30 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
             </label>
             <label className={styles.field}>
               Son tarih
-              <input className={styles.input} type="date" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+              <input className={styles.input} type="date" value={taskForm.values.dueDate} onChange={(e) => taskForm.set({ dueDate: e.target.value })} />
             </label>
             <label className={styles.field}>
               Durum
-              <select className={styles.select} value={taskStatus} onChange={(e) => setTaskStatus(e.target.value as TaskStatus)}>
+              <select className={styles.select} value={taskForm.values.status} onChange={(e) => taskForm.set({ status: e.target.value as TaskStatus })}>
                 <option value="todo">Yapılacak</option>
                 <option value="doing">Devam ediyor</option>
                 <option value="done">Tamamlandı</option>
               </select>
             </label>
+            <label className={styles.field}>
+              Not
+              <input className={styles.input} maxLength={1000} value={taskForm.values.note} onChange={(e) => taskForm.set({ note: e.target.value })} />
+            </label>
+            {conflictFor(taskForm, TASK_FIELD_LABELS, (v, e) => void saveTaskForm(v, e), (key, value) => {
+              if (key === 'status') return TASK_STATUS_LABELS[String(value)];
+              if (key === 'assigneeUserId') return data.organizers.find((o) => o.userId === value)?.name ?? 'Atanmadı';
+              return String(value) || '(boş)';
+            })}
             <div className={styles.actions}>
               <button type="submit" className="btn btn-primary" disabled={busy}>
-                Görev ekle
+                {taskForm.edit ? 'Görevi güncelle' : 'Görev ekle'}
               </button>
+              {cancelButton(taskForm)}
             </div>
           </form>
 
@@ -954,6 +1056,7 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
                     <div className={styles.metaRow}>
                       <span>Sorumlu: {t.assigneeName || 'Atanmadı'}</span>
                       {t.dueDate && <span>Son tarih: {t.dueDate}</span>}
+                      {t.note && <span>{t.note}</span>}
                     </div>
                   </div>
                   <div className={styles.actions}>
@@ -985,6 +1088,13 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
                     <button
                       type="button"
                       className={`btn btn-ghost ${styles.btnSmall}`}
+                      onClick={() => taskForm.start(t.id, taskVersion(t))}
+                    >
+                      Düzenle
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-ghost ${styles.btnSmall}`}
                       disabled={busy}
                       onClick={() => void postAction({ action: 'delete_task', id: t.id }, 'Görev silindi.')}
                     >
@@ -1007,7 +1117,7 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
             <div className={styles.historyList}>
               {data.history.map((h) => (
                 <div key={h.id}>
-                  <strong>{h.entityType}</strong> #{h.entityId} · {h.action} · {h.actorName} ·{' '}
+                  <strong>{ENTITY_LABELS[h.entityType] ?? 'Kayıt'}</strong> #{h.entityId} · {HISTORY_ACTION_LABELS[h.action] ?? 'İşlem'} · {h.actorName} ·{' '}
                   {new Date(h.createdAt).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}
                 </div>
               ))}

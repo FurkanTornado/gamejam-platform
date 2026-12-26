@@ -15,6 +15,7 @@ type FeedData = {
   albums: string[];
   taggableMembers: { ref: string; name: string }[];
   taggableTeams: { id: string; name: string }[];
+  draftPhotos: UploadedPhoto[];
 };
 
 type UploadedPhoto = {
@@ -87,6 +88,7 @@ export function SocialWallPanel({ slug, initial }: Props) {
   const [visibility, setVisibility] = useState<'event_members' | 'public'>('event_members');
   const [taggedMemberRefs, setTaggedMemberRefs] = useState<string[]>([]);
   const [taggedTeamIds, setTaggedTeamIds] = useState<string[]>([]);
+  const [memberSearch, setMemberSearch] = useState('');
   const [uploadedPhotos, setUploadedPhotos] = useState<UploadedPhoto[]>([]);
   const [uploading, setUploading] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -191,6 +193,7 @@ export function SocialWallPanel({ slug, initial }: Props) {
           throw new Error(json?.error?.message || 'Fotoğraf yüklenemedi.');
         }
         setUploadedPhotos((prev) => [...prev, json as UploadedPhoto]);
+        setFeed((prev) => ({ ...prev, draftPhotos: [...prev.draftPhotos, json as UploadedPhoto] }));
       }
       setSuccess('Fotoğraf eklendi. Yazdığınız metin korunuyor.');
     } catch (err) {
@@ -207,9 +210,13 @@ export function SocialWallPanel({ slug, initial }: Props) {
       `/api/events/${encodeURIComponent(slug)}/social/media?fileId=${encodeURIComponent(fileId)}`,
       { method: 'DELETE' },
     );
-    if (res.ok) {
-      setUploadedPhotos((prev) => prev.filter((p) => p.id !== fileId));
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      setError(json?.error?.message || 'Fotoğraf silinemedi.');
+      return;
     }
+    setUploadedPhotos((prev) => prev.filter((p) => p.id !== fileId));
+    setFeed((prev) => ({ ...prev, draftPhotos: prev.draftPhotos.filter((p) => p.id !== fileId) }));
   }
 
   async function handleCreatePost(event: FormEvent) {
@@ -239,6 +246,7 @@ export function SocialWallPanel({ slug, initial }: Props) {
       setVisibility('event_members');
       setTaggedMemberRefs([]);
       setTaggedTeamIds([]);
+      setMemberSearch('');
       setUploadedPhotos([]);
       setPage(1);
       await loadFeed({ targetPage: 1 });
@@ -350,6 +358,14 @@ export function SocialWallPanel({ slug, initial }: Props) {
     setReportReason('');
     setSuccess('İçerik bildiriminiz organizatör incelemesine iletildi.');
   }
+
+  const waitingPhotos = feed.draftPhotos.filter((d) => !uploadedPhotos.some((p) => p.id === d.id));
+  const query = memberSearch.trim().toLocaleLowerCase('tr');
+  const memberMatches = query
+    ? feed.taggableMembers.filter(
+        (m) => !taggedMemberRefs.includes(m.ref) && m.name.toLocaleLowerCase('tr').includes(query),
+      )
+    : [];
 
   const totalPages = Math.max(1, Math.ceil(feed.total / feed.pageSize));
 
@@ -473,27 +489,84 @@ export function SocialWallPanel({ slug, initial }: Props) {
               </div>
             )}
 
-            {feed.taggableMembers.length > 0 && (
-              <div className={`${styles.field} ${styles.fieldWide}`}>
-                <span>Kişi etiketle</span>
-                <div className={styles.checkboxRow}>
-                  {feed.taggableMembers.map((member) => (
-                    <label key={member.ref} className={styles.checkboxLabel}>
-                      <input
-                        type="checkbox"
-                        checked={taggedMemberRefs.includes(member.ref)}
-                        onChange={() =>
-                          setTaggedMemberRefs((prev) =>
-                            prev.includes(member.ref)
-                              ? prev.filter((r) => r !== member.ref)
-                              : [...prev, member.ref],
-                          )
-                        }
-                      />
-                      {member.name}
-                    </label>
+            {waitingPhotos.length > 0 && (
+              <details className={`${styles.field} ${styles.fieldWide}`}>
+                <summary>Yükleyip paylaşmadığınız {waitingPhotos.length} fotoğraf var</summary>
+                <div className={styles.photoGrid}>
+                  {waitingPhotos.map((photo) => (
+                    <div key={photo.id} className={styles.photoItem}>
+                      <img className={styles.photoImg} src={photo.url} alt={photo.originalName}
+                        width={photo.width ?? 320} height={photo.height ?? 200} loading="lazy" />
+                      <div className={styles.photoCaption}>
+                        <span>{photo.originalName}</span>
+                        <button type="button" className={`btn btn-ghost ${styles.btnSmall}`}
+                          disabled={uploadedPhotos.length >= MAX_PHOTOS}
+                          onClick={() => setUploadedPhotos((prev) => [...prev, photo])}>
+                          Ekle
+                        </button>
+                        <button type="button" className={`btn btn-ghost ${styles.btnSmall}`}
+                          onClick={() => removeDraftPhoto(photo.id)}>
+                          Sil
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
+              </details>
+            )}
+
+            {feed.taggableMembers.length > 0 && (
+              <div className={`${styles.field} ${styles.fieldWide}`}>
+                <label className={styles.field}>
+                  Kişi etiketle
+                  <input
+                    className={styles.input}
+                    type="search"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter in the search box must not publish the post.
+                      if (e.key === 'Enter') e.preventDefault();
+                    }}
+                    placeholder="Ad yazarak arayın"
+                  />
+                </label>
+                {query && (
+                  <div className={styles.pickList} role="group" aria-label="Arama sonuçları">
+                    {memberMatches.slice(0, 6).map((member) => (
+                      <button
+                        key={member.ref}
+                        type="button"
+                        className={`btn btn-ghost ${styles.btnSmall}`}
+                        onClick={() => {
+                          setTaggedMemberRefs((prev) => [...prev, member.ref]);
+                          setMemberSearch('');
+                        }}
+                      >
+                        + {member.name}
+                      </button>
+                    ))}
+                    {memberMatches.length === 0 && <span role="status">Eşleşen kişi yok.</span>}
+                    {memberMatches.length > 6 && <span>{memberMatches.length - 6} kişi daha; aramayı daraltın.</span>}
+                  </div>
+                )}
+                {taggedMemberRefs.length > 0 && (
+                  <div className={styles.pickList} role="group" aria-label="Etiketlenen kişiler">
+                    {feed.taggableMembers
+                      .filter((member) => taggedMemberRefs.includes(member.ref))
+                      .map((member) => (
+                        <button
+                          key={member.ref}
+                          type="button"
+                          className={`btn btn-primary ${styles.btnSmall}`}
+                          aria-label={`${member.name} etiketini kaldır`}
+                          onClick={() => setTaggedMemberRefs((prev) => prev.filter((r) => r !== member.ref))}
+                        >
+                          {member.name} ×
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
 

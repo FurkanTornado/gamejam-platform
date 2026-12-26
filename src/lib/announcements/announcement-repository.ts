@@ -66,6 +66,7 @@ export async function listOrganizerAnnouncements(
               'action', h.action,
               'actorName', hu.name,
               'reason', h.reason,
+              'cancelledMessages', (h.after_data ->> 'cancelledMessages')::int,
               'createdAt', h.created_at::text
             ) ORDER BY h.created_at DESC, h.id DESC
           )
@@ -81,6 +82,81 @@ export async function listOrganizerAnnouncements(
     [eventId],
   );
   return result.rows;
+}
+
+/** Cancels every not-yet-sent message of one announcement. Caller holds the events row lock. */
+export async function cancelAnnouncementOutbox(
+  client: PoolClient,
+  eventId: string,
+  announcementId: string,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE email_outbox
+     SET status = 'cancelled', last_error = 'Duyuru geri çekildi.', updated_at = CURRENT_TIMESTAMP
+     WHERE event_id = $1::bigint
+       AND message_type = 'event_announcement'
+       AND status IN ('pending', 'retry_scheduled')
+       AND deduplication_key LIKE $2`,
+    [eventId, `announcement:${eventId}:${announcementId}:%`],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Run right before delivery: queued announcements and reminders are cancelled when the
+ * recipient's account or membership ended, or the reason for the message no longer exists.
+ */
+export async function cancelIneligibleOutboxRows(client: PoolClient, eventId: string | null): Promise<void> {
+  await client.query(
+    `UPDATE email_outbox o
+     SET status = 'cancelled',
+         last_error = 'Alıcı veya ileti artık uygun değil.',
+         updated_at = CURRENT_TIMESTAMP
+     WHERE o.status IN ('pending', 'retry_scheduled')
+       AND ($1::bigint IS NULL OR o.event_id = $1::bigint)
+       AND (o.message_type = 'event_announcement' OR starts_with(o.message_type, 'reminder_'))
+       AND NOT (
+         EXISTS (
+           SELECT 1 FROM user_profiles p
+           WHERE p.user_id = o.recipient_user_id AND p.account_status = 'active'
+         )
+         AND CASE o.message_type
+           WHEN 'event_announcement' THEN EXISTS (
+             SELECT 1
+             FROM event_announcements a
+             JOIN event_memberships m
+               ON m.event_id = a.event_id AND m.user_id = o.recipient_user_id
+              AND m.status = 'active' AND m.role_code = ANY(a.target_roles)
+             WHERE a.event_id = o.event_id
+               AND a.status IN ('published', 'scheduled')
+               AND starts_with(o.deduplication_key, 'announcement:' || a.event_id || ':' || a.id || ':')
+           )
+           WHEN 'reminder_application_deadline' THEN EXISTS (
+             SELECT 1 FROM event_applications ap
+             WHERE ap.id = o.application_id AND ap.application_status = 'draft'
+           )
+           WHEN 'reminder_participation_deadline' THEN EXISTS (
+             SELECT 1 FROM participation_invitations i
+             WHERE i.application_id = o.application_id AND i.status = 'pending'
+           )
+           WHEN 'reminder_training_start' THEN EXISTS (
+             SELECT 1 FROM event_memberships m
+             WHERE m.event_id = o.event_id AND m.user_id = o.recipient_user_id
+               AND m.status = 'active' AND m.role_code IN ('participant', 'instructor', 'assistant')
+           )
+           WHEN 'reminder_game_submission_deadline' THEN EXISTS (
+             SELECT 1
+             FROM event_memberships m
+             JOIN event_team_memberships tm
+               ON tm.event_id = m.event_id AND tm.user_id = m.user_id AND tm.active = true
+             WHERE m.event_id = o.event_id AND m.user_id = o.recipient_user_id
+               AND m.status = 'active' AND m.role_code = 'participant'
+           )
+           ELSE true
+         END
+       )`,
+    [eventId],
+  );
 }
 
 /**
@@ -296,6 +372,7 @@ export async function enqueueDueOutboxNotificationsForEvent(
       const queued = await enqueueOutboxEmail(
         {
           deduplicationKey: `announcement:${eventId}:${announcement.id}:${recipient.userId}`,
+          recipientUserId: recipient.userId,
           eventId,
           applicationId: null,
           recipientEmail: recipient.email,
@@ -349,6 +426,7 @@ export async function enqueueDueOutboxNotificationsForEvent(
       for (const draft of drafts.rows) {
         const queued = await enqueueOutboxEmail(
           {
+            recipientUserId: draft.userId,
             deduplicationKey: `reminder:application_deadline:${eventId}:${event.registrationCloseDate}:${draft.userId}`,
             eventId,
             applicationId: draft.id,
@@ -407,6 +485,7 @@ export async function enqueueDueOutboxNotificationsForEvent(
       const deadlineLabel = formatIstanbulDateTime(inv.expiresAt);
       const queued = await enqueueOutboxEmail(
         {
+          recipientUserId: inv.userId,
           deduplicationKey: `reminder:participation_deadline:${eventId}:${inv.invitationId}:${inv.userId}`,
           eventId,
           applicationId: inv.applicationId,
@@ -471,6 +550,7 @@ export async function enqueueDueOutboxNotificationsForEvent(
       for (const recipient of recipients.rows) {
         const queued = await enqueueOutboxEmail(
           {
+            recipientUserId: recipient.userId,
             deduplicationKey: `reminder:training_start:${eventId}:${session.id}:${session.startsAt}:${recipient.userId}`,
             eventId,
             applicationId: null,
@@ -548,6 +628,7 @@ export async function enqueueDueOutboxNotificationsForEvent(
       for (const member of unsubmittedMembers.rows) {
         const queued = await enqueueOutboxEmail(
           {
+            recipientUserId: member.userId,
             deduplicationKey: `reminder:game_submission_deadline:${eventId}:${deadlineIso}:${member.teamId}:${member.userId}`,
             eventId,
             applicationId: null,

@@ -21,6 +21,7 @@ import {
   type ReminderType,
 } from './announcement-types';
 import {
+  cancelAnnouncementOutbox,
   enqueueDueOutboxNotificationsForEvent,
   insertAnnouncement,
   listOrganizerAnnouncements,
@@ -247,11 +248,12 @@ export async function getOrganizerAnnouncementsDashboard(
   event: { id: string; slug: string; name: string };
   announcements: OrganizerAnnouncementRecord[];
   reminders: ReminderSettingRecord[];
-  outboxSummary: { pending: number; sent: number; retryScheduled: number; failed: number };
+  outboxSummary: { pending: number; sent: number; retryScheduled: number; failed: number; cancelled: number };
+  queueWaiting: number;
 }> {
   const { event } = await authorizeOrganizer(principal, eventSlug);
   const pool = getDatabasePool();
-  const [announcements, reminders, summaryRes] = await Promise.all([
+  const [announcements, reminders, summaryRes, queueWaiting] = await Promise.all([
     listOrganizerAnnouncements(pool, event.id),
     listReminderSettings(pool, event.id),
     pool.query<{
@@ -259,25 +261,39 @@ export async function getOrganizerAnnouncementsDashboard(
       sent: number;
       retryScheduled: number;
       failed: number;
+      cancelled: number;
     }>(
       `SELECT
          count(*) FILTER (WHERE status = 'pending')::int AS pending,
          count(*) FILTER (WHERE status = 'sent')::int AS sent,
          count(*) FILTER (WHERE status = 'retry_scheduled')::int AS "retryScheduled",
-         count(*) FILTER (WHERE status = 'failed')::int AS failed
+         count(*) FILTER (WHERE status = 'failed')::int AS failed,
+         count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
        FROM email_outbox
        WHERE event_id = $1::bigint
          AND (message_type = 'event_announcement' OR message_type LIKE 'reminder_%')`,
       [event.id],
     ),
+    countWaitingMessages(event.id),
   ]);
 
   return {
     event: { id: event.id, slug: event.slug, name: event.name },
     announcements,
     reminders,
-    outboxSummary: summaryRes.rows[0] ?? { pending: 0, sent: 0, retryScheduled: 0, failed: 0 },
+    outboxSummary: summaryRes.rows[0] ?? { pending: 0, sent: 0, retryScheduled: 0, failed: 0, cancelled: 0 },
+    queueWaiting,
   };
+}
+
+/** Every message of this event that still needs another processing step (all message types). */
+async function countWaitingMessages(eventId: string): Promise<number> {
+  const result = await getDatabasePool().query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM email_outbox
+     WHERE event_id = $1::bigint AND status IN ('pending', 'retry_scheduled')`,
+    [eventId],
+  );
+  return result.rows[0]?.n ?? 0;
 }
 
 export async function createAnnouncement(
@@ -395,7 +411,7 @@ export async function updateUnpublishedAnnouncement(
       if (current.revision !== expectedRevision) {
         throw new AppError(
           'CONFLICT',
-          'Bu duyuru başka bir organizatör tarafından değiştirildi. Yazdığınız metin korunuyor; sayfayı yenileyip yeniden deneyin.',
+          'Bu duyuru başka bir organizatör tarafından değiştirildi. Yazdığınız metin korunuyor; güncel kaydı alıp yeniden kaydedin.',
         );
       }
       if (current.alreadyLive) {
@@ -625,6 +641,8 @@ export async function withdrawPublishedAnnouncement(
         [event.id, validId, principal.userId, reason, expectedRevision],
       );
 
+      const cancelledMessages = await cancelAnnouncementOutbox(client, event.id, validId);
+
       await client.query(
         `INSERT INTO event_announcement_history (
            event_id, announcement_id, action, actor_user_id, reason, before_data, after_data
@@ -636,7 +654,7 @@ export async function withdrawPublishedAnnouncement(
           principal.userId,
           reason,
           JSON.stringify({ status: current.status }),
-          JSON.stringify({ status: 'withdrawn', withdrawReason: reason }),
+          JSON.stringify({ status: 'withdrawn', withdrawReason: reason, cancelledMessages }),
         ],
       );
 
@@ -648,12 +666,12 @@ export async function withdrawPublishedAnnouncement(
           resourceId: validId,
           eventId: event.id,
           outcome: 'succeeded',
-          metadata: { reason },
+          metadata: { reason, cancelledMessages },
         },
         client,
       );
 
-      return updated.rows[0];
+      return { ...updated.rows[0], cancelledMessages };
     },
     'Duyuru geri çekilemedi.',
   );
@@ -670,7 +688,7 @@ export async function updateReminderSetting(
     throw new AppError(
       'VALIDATION_ERROR',
       type === 'jury_deadline'
-        ? 'Jüri hatırlatması W05-G01 kapsamında etkinleştirilecektir.'
+        ? 'Jüri hatırlatması henüz kullanılamıyor.'
         : 'Hatırlatma türü geçersiz.',
     );
   }
@@ -755,6 +773,7 @@ export async function dispatchEventNotificationsAsOrganizer(
   announcementsQueued: number;
   remindersQueued: number;
   outbox: OutboxDispatchResult;
+  remaining: number;
 }> {
   const { event } = await authorizeOrganizer(principal, eventSlug);
   const queued = await withEventTx(
@@ -776,5 +795,5 @@ export async function dispatchEventNotificationsAsOrganizer(
     outcome: 'succeeded',
     metadata: { ...queued, ...outbox },
   });
-  return { ...queued, outbox };
+  return { ...queued, outbox, remaining: await countWaitingMessages(event.id) };
 }

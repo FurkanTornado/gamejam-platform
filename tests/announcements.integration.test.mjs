@@ -39,6 +39,7 @@ function loadServices() {
     return {
       announcements: require(join(root, 'src/lib/announcements/announcement-service.ts')),
       types: require(join(root, 'src/lib/announcements/announcement-types.ts')),
+      merge: require(join(root, 'src/lib/forms/conflict-merge.ts')),
       toJsonErrorResponse: require(join(root, 'src/lib/errors/http-error.ts')).toJsonErrorResponse,
       closePool: () => require(join(root, 'src/lib/db/pool.ts')).getDatabasePool().end(),
     };
@@ -55,6 +56,7 @@ test('W05 announcements: role targeting, DB time visibility, revocation, read ow
   const run = `ann-${Date.now().toString(36)}`;
   const users = [];
   const emails = [];
+  const queueEvents = [];
   const slugA = `ann-ev-a-${run}`;
   const slugB = `ann-ev-b-${run}`;
   const evARes = await pool.query(
@@ -142,6 +144,7 @@ test('W05 announcements: role targeting, DB time visibility, revocation, read ow
   t.after(async () => {
     try {
       await pool.query(`DELETE FROM event_action_rate_limits WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
+      await pool.query(`UPDATE events SET status = 'draft' WHERE id = ANY($1::bigint[])`, [queueEvents]);
       await pool.query(`DELETE FROM synthetic_local_mailbox_messages WHERE recipient_email = ANY($1::text[])`, [emails]);
       await pool.query(`DELETE FROM email_outbox WHERE recipient_email = ANY($1::text[])`, [emails]);
       await pool.query(`DELETE FROM event_announcement_reads WHERE event_id IN ($1::bigint, $2::bigint)`, [eventA, eventB]);
@@ -281,4 +284,107 @@ test('W05 announcements: role targeting, DB time visibility, revocation, read ow
   await expectStatus(() => services.announcements.createAnnouncement(org, slugA, {
     title: 'Kötü tarih', body: 'Deneme', targetRoles: ['participant'], mode: 'scheduled', scheduledFor: '2026-02-31T10:00',
   }), 400, 'invalid calendar date returns 400');
+
+  async function makeQueueEvent(label, count) {
+    const slug = `ann-q-${label}-${run}`;
+    const eventId = (await pool.query(
+      `INSERT INTO events (slug, name, event_year, description, event_date, status)
+       VALUES ($1, $2, 2026, 'Synthetic queue event', '2026-11-11', 'published') RETURNING id::text AS id`,
+      [slug, `Kuyruk ${label} ${run}`],
+    )).rows[0].id;
+    queueEvents.push(eventId);
+    const organizer = await addUser(`q${label}org`);
+    await addRole(organizer, eventId, slug, 'organizer');
+    const members = [];
+    for (let i = 0; i < count; i += 1) {
+      const member = await addUser(`q${label}m${i}`);
+      await addRole(member, eventId, slug, 'participant');
+      members.push(member);
+    }
+    const publish = () => services.announcements.createAnnouncement(organizer, slug, {
+      title: 'Kuyruk duyurusu', body: 'Sentetik metin', targetRoles: ['participant'], mode: 'published',
+    });
+    const dispatch = () => services.announcements.dispatchEventNotificationsAsOrganizer(organizer, slug);
+    const statuses = async () => Object.fromEntries((await pool.query(
+      `SELECT status, count(*)::int AS n FROM email_outbox WHERE event_id = $1::bigint GROUP BY status`,
+      [eventId],
+    )).rows.map((r) => [r.status, r.n]));
+    return { slug, eventId, organizer, members, publish, dispatch, statuses };
+  }
+
+  await t.test('withdrawn announcement cancels every unsent message', async () => {
+    const q = await makeQueueEvent('w', 49);
+    const ann = await q.publish();
+    assert.equal((await q.dispatch()).outbox.sent, 20);
+    const second = await q.dispatch();
+    assert.equal(second.outbox.sent, 20);
+    const withdrawn = await services.announcements.withdrawPublishedAnnouncement(q.organizer, q.slug, ann.id, {
+      revision: 1, reason: 'Sentetik geri çekme',
+    });
+    assert.equal(withdrawn.cancelledMessages, 9);
+    assert.deepEqual(await q.statuses(), { sent: 40, cancelled: 9 }, 'cancelled at the moment of withdrawal');
+    assert.equal((await q.dispatch()).outbox.sent, 0, 'nothing may be sent after withdrawal');
+    assert.deepEqual(await q.statuses(), { sent: 40, cancelled: 9 });
+    assert.equal(second.remaining, 9, 'dispatch reports how many messages still wait');
+  });
+
+  await t.test('queued messages for revoked or suspended people are not sent', async () => {
+    const q = await makeQueueEvent('r', 23);
+    await q.publish();
+    assert.equal((await q.dispatch()).outbox.sent, 20);
+    const waiting = (await pool.query(
+      `SELECT recipient_email FROM email_outbox WHERE event_id = $1::bigint AND status = 'pending' ORDER BY id`,
+      [q.eventId],
+    )).rows.map((r) => q.members.find((m) => m.email === r.recipient_email));
+    await pool.query(
+      `UPDATE event_memberships SET status = 'revoked', revoked_at = clock_timestamp()
+       WHERE event_id = $1::bigint AND user_id = $2`, [q.eventId, waiting[0].userId]);
+    await pool.query(`UPDATE user_profiles SET account_status = 'inactive', deactivated_at = clock_timestamp() WHERE user_id = $1`, [waiting[1].userId]);
+    assert.equal((await q.dispatch()).outbox.sent, 1);
+    assert.deepEqual(await q.statuses(), { sent: 21, cancelled: 2 });
+  });
+
+  await t.test('queued reminder is not sent after membership ends', async () => {
+    const q = await makeQueueEvent('t', 22);
+    await pool.query(
+      `INSERT INTO training_sessions (event_id, title, starts_at, location, planned_minutes, created_by)
+       VALUES ($1::bigint, 'Sentetik', clock_timestamp() + interval '30 minutes', 'Salon', 60, $2)`,
+      [q.eventId, q.organizer.userId]);
+    await services.announcements.updateReminderSetting(q.organizer, q.slug, {
+      reminderType: 'training_start', enabled: true, leadMinutes: 120,
+      subjectTemplate: '{etkinlik}', bodyTemplate: '{baslik}', revision: 0,
+    });
+    assert.equal((await q.dispatch()).outbox.sent, 20);
+    await pool.query(
+      `UPDATE event_memberships SET status = 'revoked', revoked_at = clock_timestamp()
+       WHERE event_id = $1::bigint AND role_code = 'participant'`, [q.eventId]);
+    assert.equal((await q.dispatch()).outbox.sent, 0);
+    assert.deepEqual(await q.statuses(), { sent: 20, cancelled: 2 });
+  });
+
+  await t.test('concurrent dispatch and withdrawal leave nothing to send', async () => {
+    const q = await makeQueueEvent('c', 45);
+    const ann = await q.publish();
+    await q.dispatch();
+    await Promise.all([
+      q.dispatch(),
+      services.announcements.withdrawPublishedAnnouncement(q.organizer, q.slug, ann.id, {
+        revision: 1, reason: 'Sentetik eş zamanlı geri çekme',
+      }),
+      q.dispatch(),
+    ]);
+    assert.equal((await q.dispatch()).outbox.sent, 0);
+    const counts = await q.statuses();
+    assert.equal(counts.pending ?? 0, 0);
+    assert.equal(counts.sent + counts.cancelled, 45);
+  });
+
+  await t.test('conflict merge keeps only the fields this editor changed', () => {
+    const base = { title: 'A', body: 'B', roles: ['participant'] };
+    const mine = { title: 'A', body: 'Benim metnim', roles: ['participant'] };
+    const current = { title: 'Onların başlığı', body: 'B', roles: ['jury'] };
+    assert.deepEqual(services.merge.mergeDraft(base, mine, current),
+      { title: 'Onların başlığı', body: 'Benim metnim', roles: ['jury'] });
+    assert.deepEqual(services.merge.differingFields(mine, current), ['title', 'body', 'roles']);
+  });
 });

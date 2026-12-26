@@ -34,6 +34,17 @@ type DashboardData = {
   history: HistoryRow[];
 };
 
+const ACTION_LABELS: Record<string, string> = {
+  hidden: 'Gizlendi',
+  restored: 'Geri açıldı',
+  report_reviewed: 'Bildirim incelendi',
+  report_dismissed: 'Bildirim reddedildi',
+  post_deleted: 'Paylaşım silindi',
+  comment_deleted: 'Yorum silindi',
+};
+
+const TARGET_LABELS: Record<string, string> = { post: 'Paylaşım', comment: 'Yorum', report: 'Bildirim' };
+
 export function OrganizerSocialPanel({ slug, initial }: { slug: string; initial: DashboardData }) {
   const [data, setData] = useState(initial);
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -307,7 +318,7 @@ export function OrganizerSocialPanel({ slug, initial }: { slug: string; initial:
           <div className={styles.historyList}>
             {data.history.map((h) => (
               <div key={h.id}>
-                <strong>{h.action}</strong> · {h.targetType} #{h.targetId} · {h.actorName} ·{' '}
+                <strong>{ACTION_LABELS[h.action] ?? 'İşlem'}</strong> · {TARGET_LABELS[h.targetType] ?? 'Kayıt'} #{h.targetId} · {h.actorName} ·{' '}
                 {new Date(h.createdAt).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })} —{' '}
                 {h.reason}
               </div>

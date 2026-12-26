@@ -400,3 +400,44 @@
   gap: 12px;
   padding-top: 8px;
 }
+
+.conflict {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--danger-fg);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  min-width: 0;
+}
+
+.conflictList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.conflictList li {
+  display: grid;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pickList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pickList button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.conflict button {
+  max-width: 100%;
+  white-space: normal;
+}

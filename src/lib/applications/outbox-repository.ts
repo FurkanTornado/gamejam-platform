@@ -24,6 +24,8 @@ export type EnqueueOutboxEmailInput = {
   subject: string;
   bodyText: string;
   maxAttempts?: number;
+  /** Set for announcements and reminders so eligibility can be re-checked before delivery. */
+  recipientUserId?: string;
 };
 
 export type InternalOutboxRow = OutboxMessageSummary & {
@@ -44,9 +46,10 @@ export async function enqueueOutboxEmail(
        message_type,
        subject,
        body_text,
-       max_attempts
+       max_attempts,
+       recipient_user_id
      )
-     VALUES ($1, $2::bigint, $3::bigint, $4, $5, $6, $7, $8, $9)
+     VALUES ($1, $2::bigint, $3::bigint, $4, $5, $6, $7, $8, $9, $10)
      ON CONFLICT (deduplication_key) DO NOTHING
      RETURNING id::text AS id`,
     [
@@ -59,6 +62,7 @@ export async function enqueueOutboxEmail(
       input.subject,
       input.bodyText,
       input.maxAttempts ?? 3,
+      input.recipientUserId ?? null,
     ],
   );
 

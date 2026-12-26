@@ -8,6 +8,8 @@ import { scanSocialFile, type SocialScanResult } from './social-scanner';
 export const SOCIAL_FILE_LIMITS = Object.freeze({
   imageBytes: 5 * 1024 * 1024,
   maxPhotosPerPost: 6,
+  /** Uploaded but not yet used files a person may keep per event and purpose. */
+  maxUnsharedPerUser: 12,
 });
 
 const PROTECTED_DIRS = ['public', '.git', 'src', 'project_context'] as const;

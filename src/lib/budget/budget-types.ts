@@ -142,7 +142,9 @@ export function assertCents(value: unknown, label: string, max = 100_000_000_000
   return value;
 }
 
+/** Numbers are amounts in kuruş and are written as TL (`-1299,50`) so Excel reads them as numbers. */
 export function csvSafeCell(value: unknown): string {
+  if (typeof value === 'number') return `"${(value / 100).toFixed(2).replace('.', ',')}"`;
   let cell = String(value ?? '');
   if (/^[\s\u0000-\u001f]*[=+\-@]/.test(cell)) {
     cell = `'${cell}`;

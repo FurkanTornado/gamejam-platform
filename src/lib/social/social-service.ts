@@ -15,7 +15,16 @@ import {
   sanitizeDisplayFilename,
   writeSocialUploadStream,
 } from './social-files';
-import { listSocialFeed, makeSocialMemberRef, type SocialPostDto } from './social-repository';
+import {
+  countUnusedMedia,
+  deleteUnusedMedia,
+  listSocialFeed,
+  makeSocialMemberRef,
+  type SocialMediaDto,
+  type SocialPostDto,
+} from './social-repository';
+
+const UNUSED_MEDIA_MAX_AGE_HOURS = 24;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -133,7 +142,9 @@ async function resolveEventAccess(
   }
 
   const publiclyVisible = event.status !== 'draft' && event.isPublic;
-  if (!publiclyVisible && !isOrganizer) {
+  // Active members keep access when the event is not public; visitors never do.
+  const memberVisible = isActiveMember && event.status !== 'draft';
+  if (!publiclyVisible && !memberVisible && !isOrganizer) {
     throw new AppError('NOT_FOUND', 'Etkinlik bulunamadı.');
   }
 
@@ -182,6 +193,7 @@ export async function getSocialWall(
   albums: string[];
   taggableMembers: { ref: string; name: string }[];
   taggableTeams: { id: string; name: string }[];
+  draftPhotos: SocialMediaDto[];
 }> {
   const access = await resolveEventAccess(principal, eventSlug);
   const album = filters.album?.trim() || undefined;
@@ -243,7 +255,25 @@ export async function getSocialWall(
     taggableTeams = teamsRes.rows;
   }
 
+  // Own photos that were uploaded but never shared, so they can be reused or removed.
+  let draftPhotos: SocialMediaDto[] = [];
+  if (principal && access.isActiveMember) {
+    const drafts = await pool.query<Omit<SocialMediaDto, 'url'>>(
+      `SELECT id::text AS id, original_name AS "originalName", detected_mime_type AS mime, width, height
+       FROM social_media_files
+       WHERE event_id = $1::bigint AND uploaded_by = $2 AND purpose = 'post_photo'
+         AND post_id IS NULL AND scan_status = 'clean'
+       ORDER BY created_at ASC`,
+      [access.id, principal.userId],
+    );
+    draftPhotos = drafts.rows.map((row) => ({
+      ...row,
+      url: `/api/events/${encodeURIComponent(access.slug)}/social/media/${encodeURIComponent(row.id)}`,
+    }));
+  }
+
   return {
+    draftPhotos,
     event: { slug: access.slug, name: access.name },
     canPost: access.isActiveMember,
     isOrganizer: access.isOrganizer,
@@ -281,6 +311,26 @@ export async function uploadSocialMediaFile(
       : null,
   );
 
+  const unsharedLimitError = () =>
+    new AppError(
+      'CONFLICT',
+      `Kullanılmamış en fazla ${SOCIAL_FILE_LIMITS.maxUnsharedPerUser} dosyanız olabilir. Birini paylaşın veya silin.`,
+    );
+  // Each attempt counts against the rate limit, and old unused files are swept here
+  // (no background process).
+  const pre = await withEventTx(
+    access.id,
+    async (client) => {
+      await consumeEventRateLimit(client, access.id, principal.userId, 'social_upload');
+      const stale = await deleteUnusedMedia(client, access.id, { olderThanHours: UNUSED_MEDIA_MAX_AGE_HOURS });
+      const unused = await countUnusedMedia(client, access.id, principal.userId, purpose);
+      return { stale, full: unused >= SOCIAL_FILE_LIMITS.maxUnsharedPerUser };
+    },
+    'Görsel yüklenemedi.',
+  );
+  for (const stalePath of pre.stale) await removeStoredSocialFile(stalePath);
+  if (pre.full) throw unsharedLimitError();
+
   // No DB connection held while streaming & scanning the file.
   const written = await writeSocialUploadStream(request);
   const processed = await processAndStoreSocialUpload(written.temporaryPath);
@@ -290,6 +340,9 @@ export async function uploadSocialMediaFile(
     await withEventTx(
       access.id,
       async (client) => {
+        // Re-checked under the lock: concurrent uploads may not pass the limit together.
+        const unused = await countUnusedMedia(client, access.id, principal.userId, purpose);
+        if (unused >= SOCIAL_FILE_LIMITS.maxUnsharedPerUser) throw unsharedLimitError();
         await client.query(
           `INSERT INTO social_media_files (
              id, event_id, uploaded_by, purpose, original_name,
