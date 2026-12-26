@@ -31,7 +31,9 @@ type DashboardData = {
   event: { id: string; slug: string; name: string };
   posts: SocialPostDto[];
   reports: ReportRow[];
+  reportsTruncated?: boolean;
   history: HistoryRow[];
+  historyTruncated?: boolean;
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -148,6 +150,11 @@ export function OrganizerSocialPanel({ slug, initial }: { slug: string; initial:
 
       <section className={styles.panel} aria-labelledby="reports-title">
         <h2 id="reports-title" className={styles.panelTitle}>İçerik bildirimleri</h2>
+        <p className={styles.emptyState}>
+          {data.reportsTruncated
+            ? `En yeni 100 bildirim gösteriliyor; ${data.reports.length} kayıt listede.`
+            : `${data.reports.length} bildirim gösteriliyor.`}
+        </p>
         {data.reports.length === 0 ? (
           <p className={styles.emptyState}>Açık veya geçmiş içerik bildirimi yok.</p>
         ) : (
@@ -312,6 +319,11 @@ export function OrganizerSocialPanel({ slug, initial }: { slug: string; initial:
 
       <section className={styles.panel} aria-labelledby="mod-history-title">
         <h2 id="mod-history-title" className={styles.panelTitle}>Moderasyon geçmişi</h2>
+        <p className={styles.emptyState}>
+          {data.historyTruncated
+            ? `En yeni 100 kayıt gösteriliyor; ${data.history.length} kayıt listede.`
+            : `${data.history.length} moderasyon kaydı gösteriliyor.`}
+        </p>
         {data.history.length === 0 ? (
           <p className={styles.emptyState}>Henüz moderasyon kaydı yok.</p>
         ) : (

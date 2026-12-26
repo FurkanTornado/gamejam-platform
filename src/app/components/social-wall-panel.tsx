@@ -13,6 +13,7 @@ type FeedData = {
   page: number;
   pageSize: number;
   albums: string[];
+  albumsTruncated?: boolean;
   taggableMembers: { ref: string; name: string }[];
   taggableTeams: { id: string; name: string }[];
   draftPhotos: UploadedPhoto[];
@@ -626,6 +627,7 @@ export function SocialWallPanel({ slug, initial }: Props) {
                 </option>
               ))}
             </select>
+            {feed.albumsTruncated && <span role="status">En yeni 100 albüm seçeneği gösteriliyor.</span>}
           </label>
           <label className={styles.field}>
             Başlangıç tarihi

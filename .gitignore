@@ -1,6 +1,7 @@
 # Private local context and storage
 /project_context/
 /.local-private-storage/
+/.local-backups/
 /AGENTS.md
 /PROMPT_RULES.md
 /PROJECT_WORKFLOW.md
@@ -73,6 +74,7 @@ venv/
 # JavaScript and Next.js build output
 node_modules/
 .next/
+/.next-lifecycle/
 .vercel/
 out/
 coverage/

@@ -14,11 +14,36 @@ export function rejectOpaqueWriteOrigin(requestHeaders: Headers): void {
   }
 }
 
+export function rejectUntrustedOrigin(requestHeaders: Headers): void {
+  rejectOpaqueWriteOrigin(requestHeaders);
+  const suppliedOrigin = requestHeaders.get('origin')?.trim();
+  if (!suppliedOrigin) return;
+
+  let actualOrigin: string;
+  try {
+    const configuredUrl = process.env.BETTER_AUTH_URL?.trim();
+    if (configuredUrl) {
+      actualOrigin = new URL(configuredUrl).origin;
+    } else {
+      const host = requestHeaders.get('host')?.trim();
+      if (!host) throw new Error('Host header is missing.');
+      const protocol = requestHeaders.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'http';
+      actualOrigin = new URL(`${protocol}://${host}`).origin;
+    }
+    if (new URL(suppliedOrigin).origin !== actualOrigin) {
+      throw new AppError('FORBIDDEN', 'İstek farklı bir siteden geldiği için reddedildi.');
+    }
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError('FORBIDDEN', 'İstek kökeni doğrulanamadı.');
+  }
+}
+
 export async function getAuthenticatedPrincipal(
   requestHeaders: Headers,
 ): Promise<AuthenticatedPrincipal | null> {
   try {
-    rejectOpaqueWriteOrigin(requestHeaders);
+    rejectUntrustedOrigin(requestHeaders);
     const sessionData = await getBetterAuth().api.getSession({
       headers: requestHeaders,
     });

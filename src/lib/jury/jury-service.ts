@@ -355,7 +355,8 @@ export async function getOrganizerJuryOverview(principal: AuthenticatedPrincipal
       exclusions: matrix.exclusions,
       evaluations: matrix.evaluations,
       missing: matrix.missing,
-      history,
+      history: history.rows,
+      historyTruncated: history.truncated,
     };
   } finally {
     client.release();

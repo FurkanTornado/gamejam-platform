@@ -1,6 +1,6 @@
 # Game Jam Platform
 
-Game Jam Platformu için yerel, ilk dikey dilim. Uygulama Next.js App Router, TypeScript, PostgreSQL ve sürüm kontrollü SQL migrations kullanan modüler bir monolittir. Bu çalışma REQ-02 ve REQ-21'in tamamlandığı veya AC-01–24'ün karşılandığı anlamına gelmez.
+Game Jam Platform; etkinlik, başvuru, seçim, eğitim, takım, oyun teslimi, jüri, oylama, sonuç, sertifika, bütçe, sosyal alan ve rapor akışlarını içeren yerel bir demo uygulamasıdır. Uygulama Next.js App Router, TypeScript, PostgreSQL ve sürüm kontrollü SQL migrations kullanan modüler bir monolittir. Yerel özelliklerin bulunması REQ-01–26 veya AC-01–24'ün tamamının kabul edildiği anlamına gelmez; canlı dağıtım ve kullanıcı kabulü bu depodaki yerel çalıştırmadan ayrıdır.
 
 ## Yerel kurulum
 
@@ -21,13 +21,33 @@ Oyun dosyaları `GAME_STORAGE_DIR` klasöründe tutulur. Ayar verilmezse `.local
 
 Sosyal alan fotoğrafları ve sponsor logoları `SOCIAL_STORAGE_DIR` klasöründe tutulur (varsayılan: `.local-private-storage/social/`). Dosyalar içerik imzasıyla doğrulanır, üst veri (EXIF/GPS/cihaz bilgisi) sunucuda temizlenir, `SOCIAL_SCANNER_ADAPTER=synthetic_dev` yalnız üretim dışı testlerde açıktır ve varsayılan fail-closed çalışır.
 
-Demo etkinliği, demo takımları, 4 kurgusal demo oyunu ve `.invalid` uzantılı demo hesapları ayrı komutla eklenir:
+Demo komutu çalıştırıldığı güne göre üç etkinlik ekler: başvurusu açık, yarışması süren ve tamamlanıp arşivlenmiş. Arşiv etkinliğinde takımlar, yayımlanmış oyunlar, sonuç/kazanan, sponsor ve sertifika bulunur. Kayıtlar tekrar çalıştırılabilir ve tüm adlar kurgusaldır; e-postalar `.invalid` uzantılıdır.
 
 ```sh
 npm exec --yes -- pnpm@10.34.10 db:seed:demo
 ```
 
 Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenini (10–128 karakter) verin; ayarlanmazsa hesaplar girişe kapalı oluşturulur. Parolayı koda veya depoya yazmayın. Demo verisini kaldırmak için `npm exec --yes -- pnpm@10.34.10 db:seed:demo -- --kaldir` çalıştırın.
+
+### Yedekleme ve geri yükleme
+
+Yedek, PostgreSQL dökümünü ve özel belge, oyun, sosyal dosya klasörlerini tek, yalnız kullanıcı tarafından okunabilen klasöre alır. Varsayılan hedef `.local-backups/` içindedir ve Git tarafından yok sayılır. Dışarıda başka bir hedef verilebilir:
+
+```sh
+node scripts/backup.mjs [yedek-klasörü]
+node scripts/restore.mjs <yedek-klasörü>
+```
+
+Her iki komut `DATABASE_URL` kullanır. Geri yükleme için hedef veritabanı ve `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR` ile seçilen üç klasör boş olmalıdır. Özet uyuşmazlığında, dolu hedefte veya Git takibindeki hedefte işlem durur. Komutların çalışacağı makinede PostgreSQL 18 `pg_dump` ve `pg_restore` bulunmalıdır.
+
+### İlgili ortam değişkenleri
+
+- `DATABASE_URL`: PostgreSQL bağlantısı; migration, seed, yedekleme ve geri yükleme için gerekir.
+- `BETTER_AUTH_SECRET`: sentetik yerel kurulumda en az 32 karakterlik gizli değer.
+- `BETTER_AUTH_URL`: yerel uygulama adresi; HTTPS üretim adresi bildirilirse HSTS açılır.
+- `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR`: üç ayrı özel dosya kökü.
+- `DEMO_ACCOUNT_PASSWORD`: isteğe bağlı, demo hesap parolası; yalnızca ortamdan sağlanır.
+- `GAME_SCANNER_ADAPTER`, `SOCIAL_SCANNER_ADAPTER`: sentetik testlerde `synthetic_dev`; üretimde kapalıdır.
 
 ## Doğrulama
 

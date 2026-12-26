@@ -284,7 +284,7 @@ export async function fetchBudgetDashboardData(
        JOIN "user" u ON u.id = h.actor_user_id
        WHERE h.event_id = $1::bigint
        ORDER BY h.created_at DESC, h.id DESC
-       LIMIT 150`,
+       LIMIT 151`,
       [eventId],
     ),
     db.query<{ userId: string; name: string }>(
@@ -408,7 +408,8 @@ export async function fetchBudgetDashboardData(
     catering,
     tasks: tasksRes.rows,
     summary,
-    history: historyRes.rows,
+    history: historyRes.rows.slice(0, 150),
+    historyTruncated: historyRes.rows.length > 150,
     organizers: organizersRes.rows,
     teams: teamsRes.rows,
   };

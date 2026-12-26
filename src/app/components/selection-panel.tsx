@@ -25,6 +25,7 @@ export function SelectionPanel({slug}:{slug:string}) {
   const endpoint = '/api/organizer/events/'+encodeURIComponent(slug)+'/selection';
   const [result,setResult] = useState<Result>();
   const [messages,setMessages] = useState<Message[]>([]);
+  const [messagesTruncated,setMessagesTruncated] = useState(false);
   const [filters,setFilters] = useState('');
   const [page,setPage] = useState(1);
   const [revision,setRevision] = useState(0);
@@ -71,7 +72,7 @@ export function SelectionPanel({slug}:{slug:string}) {
         if (!a.ok || !b.ok) throw new Error('Liste yüklenemedi.');
         const [r,m] = await Promise.all([a.json(),b.json()]);
         if (active) {
-          setResult(r);setMessages(m.messages);
+          setResult(r);setMessages(m.messages);setMessagesTruncated(Boolean(m.messagesTruncated));
           const pending=lastCardNotice.current;
           if(pending) {
             if(!r.rows.some((row:SelectionRow)=>row.id===pending.cardId)) {
@@ -209,6 +210,7 @@ export function SelectionPanel({slug}:{slug:string}) {
         <button className="hero-cta" disabled={busy}>Sıradaki yedeği davet et</button>
       </form>
       <h2>Seçim iletileri</h2>
+      <p role="status">{messagesTruncated ? `En yeni 200 ileti gösteriliyor; ${messages.length} kayıt listede.` : `${messages.length} ileti gösteriliyor.`}</p>
       <button className="hero-cta" disabled={busy} onClick={()=>void post({},'/api/organizer/events/'+encodeURIComponent(slug)+'/outbox/dispatch')}>Yerel teslimi çalıştır</button>
       {messages.length===0 && <p>İleti yok.</p>}
       <ul>{messages.map(m=><li key={m.id}>#{m.applicationId} · {selectionLabel(m.type)} · {selectionLabel(m.status)} · {m.attempts}

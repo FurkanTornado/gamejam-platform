@@ -9,16 +9,57 @@ import { hashPassword } from 'better-auth/crypto';
 
 config({ path: '.env.local' });
 
+function dateOffset(offset) {
+  const date = new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function atIstanbulTime(date, hour) {
+  return `${date}T${hour}:00:00+03:00`;
+}
+
+const TODAY = dateOffset(0);
+const ARCHIVE_DATE = dateOffset(-30);
+const ACTIVE_DATE = TODAY;
+const APPLICATION_DATE = dateOffset(14);
 const DEMO_EVENT = {
-  slug: 'demo-game-jam-2026',
-  name: 'Demo Game Jam 2026',
-  year: 2026,
-  description: 'Canlı demo ve yerel inceleme için hazırlanmış kurgusal Game Jam etkinliği.',
-  date: '2026-10-02',
-  status: 'published',
-  startsAt: '2026-10-01T09:00:00+03:00',
-  endsAt: '2026-10-03T18:00:00+03:00',
+  slug: 'demo-game-jam-arsiv',
+  name: `Demo Game Jam ${ARCHIVE_DATE.slice(0, 4)} Arşivi`,
+  year: Number(ARCHIVE_DATE.slice(0, 4)),
+  description: 'Tamamlanmış, sonuçları yayımlanmış kurgusal demo Game Jam etkinliği.',
+  date: ARCHIVE_DATE,
+  status: 'archived',
+  startsAt: atIstanbulTime(dateOffset(-31), '09'),
+  endsAt: atIstanbulTime(dateOffset(-29), '18'),
 };
+
+const DEMO_LIFECYCLE_EVENTS = [
+  {
+    slug: 'demo-yarismasi-suruyor',
+    name: `Demo Yarışması Sürüyor ${ACTIVE_DATE.slice(0, 4)}`,
+    year: Number(ACTIVE_DATE.slice(0, 4)),
+    description: 'Yarışma günleri devam eden kurgusal demo etkinliği.',
+    date: ACTIVE_DATE,
+    registrationOpen: dateOffset(-30),
+    registrationClose: dateOffset(-14),
+    startsAt: atIstanbulTime(dateOffset(-1), '23'),
+    endsAt: atIstanbulTime(dateOffset(1), '23'),
+  },
+  {
+    slug: 'demo-basvuru-acik',
+    name: `Demo Başvurusu Açık ${APPLICATION_DATE.slice(0, 4)}`,
+    year: Number(APPLICATION_DATE.slice(0, 4)),
+    description: 'Başvuru dönemi açık olan kurgusal demo etkinliği.',
+    date: APPLICATION_DATE,
+    registrationOpen: TODAY,
+    registrationClose: dateOffset(7),
+    startsAt: atIstanbulTime(APPLICATION_DATE, '09'),
+    endsAt: atIstanbulTime(dateOffset(16), '18'),
+  },
+];
+
+const DEMO_EVENT_SLUGS = [DEMO_EVENT.slug, ...DEMO_LIFECYCLE_EVENTS.map((event) => event.slug)];
 
 const DEMO_AUTHOR_ID = 'synthetic-game-demo-author';
 const DEMO_AUTHOR_EMAIL = 'demo-author@synthetic.invalid';
@@ -400,6 +441,164 @@ async function resolveDemoPasswordHash() {
   return hashPassword(raw);
 }
 
+async function upsertLifecycleEvent(client, event) {
+  const result = await client.query(
+    `INSERT INTO events (
+       slug, name, event_year, description, event_date, status,
+       registration_open_date, registration_close_date
+     )
+     VALUES ($1, $2, $3, $4, $5::date, 'published', $6::date, $7::date)
+     ON CONFLICT (slug) DO UPDATE SET
+       name = EXCLUDED.name,
+       event_year = EXCLUDED.event_year,
+       description = EXCLUDED.description,
+       event_date = EXCLUDED.event_date,
+       status = 'published',
+       registration_open_date = EXCLUDED.registration_open_date,
+       registration_close_date = EXCLUDED.registration_close_date
+     RETURNING id::text`,
+    [event.slug, event.name, event.year, event.description, event.date, event.registrationOpen, event.registrationClose],
+  );
+  const eventId = result.rows[0].id;
+  await client.query(
+    `INSERT INTO event_jam_settings (event_id, theme, description, rules, starts_at, ends_at)
+     VALUES ($1::bigint, 'Gece ve Işık', $2, 'Demo verisidir; kurgusal etkinlik akışı.', $3::timestamptz, $4::timestamptz)
+     ON CONFLICT (event_id) DO UPDATE SET
+       description = EXCLUDED.description,
+       starts_at = EXCLUDED.starts_at,
+       ends_at = EXCLUDED.ends_at`,
+    [eventId, event.description, event.startsAt, event.endsAt],
+  );
+  await client.query(
+    'INSERT INTO event_application_configs (event_id) VALUES ($1::bigint) ON CONFLICT (event_id) DO NOTHING',
+    [eventId],
+  );
+}
+
+async function seedArchivedOutcome(client, eventId) {
+  const gameResult = await client.query(
+    `SELECT g.id::text AS "gameId", g.slug, v.id::text AS "versionId",
+            v.snapshot->>'title' AS title, t.id::text AS "teamId", t.name AS "teamName"
+     FROM event_games g
+     JOIN event_game_versions v ON v.id = g.published_version_id AND v.event_id = g.event_id
+     LEFT JOIN event_teams t ON t.event_id = g.event_id AND t.created_by = $2
+     WHERE g.event_id = $1::bigint AND g.is_demo
+     ORDER BY g.slug ASC
+     LIMIT 1`,
+    [eventId, DEMO_AUTHOR_ID],
+  );
+  const game = gameResult.rows[0];
+  if (!game) throw new Error('Arşiv etkinliği için yayımlanmış demo oyunu bulunamadı.');
+
+  const existingSnapshot = await client.query(
+    'SELECT id::text FROM event_result_snapshots WHERE event_id = $1::bigint AND snapshot_number = 1',
+    [eventId],
+  );
+  let snapshotId = existingSnapshot.rows[0]?.id;
+  if (!snapshotId) {
+    const result = await client.query(
+      `INSERT INTO event_result_snapshots (
+         event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+         rubric_snapshot, finalized_by, publish_at, published_by, published_at
+       ) VALUES (
+         $1::bigint, 1, 'published', $2::jsonb, $3::jsonb, '[]'::jsonb,
+         $4::jsonb, $5, clock_timestamp() - interval '1 day', $5, clock_timestamp()
+       ) RETURNING id::text`,
+      [
+        eventId,
+        JSON.stringify([{
+          gameId: game.gameId,
+          slug: game.slug,
+          title: game.title,
+          versionId: game.versionId,
+          versionNumber: 1,
+          teamId: game.teamId,
+          teamName: game.teamName ?? DEMO_TEAMS[0].name,
+          members: [{ name: 'Demo Katılımcı', roleType: 'programmer' }],
+          score: '95.00',
+          criterionAverages: { originality: '96.00', craft: '94.00' },
+          rank: 1,
+          tied: false,
+          evaluationCount: 3,
+        }]),
+        JSON.stringify([{
+          categoryKey: 'rank-1',
+          categoryLabel: 'Birincilik',
+          kind: 'rank',
+          gameId: game.gameId,
+          gameSlug: game.slug,
+          gameTitle: game.title,
+          teamName: game.teamName ?? DEMO_TEAMS[0].name,
+          reason: 'Kurgusal demo sonucu.',
+          rank: 1,
+        }]),
+        JSON.stringify([
+          { key: 'originality', name: 'Özgünlük', description: 'Kurgusal demo ölçütü.', minScore: 0, maxScore: 100, weight: 50 },
+          { key: 'craft', name: 'Uygulama', description: 'Kurgusal demo ölçütü.', minScore: 0, maxScore: 100, weight: 50 },
+        ]),
+        DEMO_ACCOUNTS[0].id,
+      ],
+    );
+    snapshotId = result.rows[0].id;
+  }
+
+  const awardExists = await client.query(
+    `SELECT 1 FROM event_award_definitions
+     WHERE event_id = $1::bigint AND kind = 'rank' AND rank_position = 1 AND label = 'Birincilik'
+     LIMIT 1`,
+    [eventId],
+  );
+  if (!awardExists.rowCount) {
+    await client.query(
+      `INSERT INTO event_award_definitions (event_id, kind, label, rank_position, created_by)
+       VALUES ($1::bigint, 'rank', 'Birincilik', 1, $2)`,
+      [eventId, DEMO_ACCOUNTS[0].id],
+    );
+  }
+
+  await client.query(
+    `INSERT INTO event_sponsors (event_id, name, category, website_url, support_type, cash_amount_cents, show_on_public_page, created_by)
+     SELECT $1::bigint, 'Kurgusal Işık Atölyesi', 'Teknoloji', 'https://isik-atolyesi.invalid',
+            'cash', 125000, true, $2
+     WHERE NOT EXISTS (
+       SELECT 1 FROM event_sponsors WHERE event_id = $1::bigint AND name = 'Kurgusal Işık Atölyesi'
+     )`,
+    [eventId, DEMO_ACCOUNTS[0].id],
+  );
+
+  await client.query(
+    `INSERT INTO event_certificate_templates (event_id, title, signer_name, signer_title, updated_by)
+     VALUES ($1::bigint, 'Demo Başarı Belgesi', 'Demo Organizasyon Ekibi', 'Kurgusal Koordinatör', $2)
+     ON CONFLICT (event_id) DO NOTHING`,
+    [eventId, DEMO_ACCOUNTS[0].id],
+  );
+  const certificateNumber = `GJ-D3M0-${String(DEMO_EVENT.year).padStart(4, '0').slice(-4)}-W1NN-AW01`;
+  const existingCertificate = await client.query(
+    'SELECT id::text FROM event_certificates WHERE certificate_number = $1',
+    [certificateNumber],
+  );
+  if (!existingCertificate.rowCount) {
+    const certificate = await client.query(
+      `INSERT INTO event_certificates (
+         event_id, certificate_number, user_id, certificate_type, award_key,
+         result_snapshot_id, recipient_name, event_name, event_year, award_label,
+         game_title, template_snapshot, issued_by
+       ) VALUES (
+         $1::bigint, $2, $3, 'award', 'rank-1', $4::bigint,
+         'Demo Katılımcı', $5, $6, 'Birincilik', $7,
+         '{"title":"Demo Başarı Belgesi","signerName":"Demo Organizasyon Ekibi","signerTitle":"Kurgusal Koordinatör"}'::jsonb,
+         $8
+       ) RETURNING id::text`,
+      [eventId, certificateNumber, DEMO_ACCOUNTS[1].id, snapshotId, DEMO_EVENT.name, DEMO_EVENT.year, game.title, DEMO_ACCOUNTS[0].id],
+    );
+    await client.query(
+      `INSERT INTO event_certificate_history (event_id, certificate_id, action, actor_user_id)
+       VALUES ($1::bigint, $2::bigint, 'issued', $3)`,
+      [eventId, certificate.rows[0].id, DEMO_ACCOUNTS[0].id],
+    );
+  }
+}
+
 export async function seedDemoData(client) {
   const passwordHash = await resolveDemoPasswordHash();
   const createdPaths = [];
@@ -418,6 +617,10 @@ export async function seedDemoData(client) {
       [DEMO_EVENT.slug, DEMO_EVENT.name, DEMO_EVENT.year, DEMO_EVENT.description, DEMO_EVENT.date, DEMO_EVENT.status],
     );
     const eventId = eventResult.rows[0].id;
+
+    for (const lifecycleEvent of DEMO_LIFECYCLE_EVENTS) {
+      await upsertLifecycleEvent(client, lifecycleEvent);
+    }
 
     await client.query(
       `INSERT INTO event_jam_settings (event_id, theme, description, rules, starts_at, ends_at)
@@ -653,12 +856,15 @@ export async function seedDemoData(client) {
       );
     }
 
+    await seedArchivedOutcome(client, eventId);
+
     await client.query('COMMIT');
     return {
       eventSlug: DEMO_EVENT.slug,
       gamesCount: 4,
       teamsCount: DEMO_TEAMS.length,
       accountsCount: DEMO_ACCOUNTS.length,
+      lifecycleEventsCount: DEMO_LIFECYCLE_EVENTS.length,
       passwordConfigured: Boolean(passwordHash),
       lockedWithoutPasswordCount,
     };
@@ -678,6 +884,25 @@ export async function removeDemoData(client) {
   let filePaths = [];
   await client.query('BEGIN');
   try {
+    await client.query('UPDATE events SET status = \'draft\' WHERE slug = ANY($1::text[])', [DEMO_EVENT_SLUGS]);
+    const permanentArchive = await client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM event_result_snapshots s JOIN events e ON e.id = s.event_id
+         WHERE e.slug = ANY($1::text[])
+       ) OR EXISTS (
+         SELECT 1 FROM event_certificates c JOIN events e ON e.id = c.event_id
+         WHERE e.slug = ANY($1::text[])
+       ) OR EXISTS (
+         SELECT 1 FROM event_sponsors s JOIN events e ON e.id = s.event_id
+         WHERE e.slug = ANY($1::text[])
+       ) AS has_permanent_records`,
+      [DEMO_EVENT_SLUGS],
+    );
+    if (permanentArchive.rows[0]?.has_permanent_records) {
+      await client.query('COMMIT');
+      return { removedFiles: 0, hidden: true };
+    }
+
     const eventRow = await client.query('SELECT id::text FROM events WHERE slug = $1', [DEMO_EVENT.slug]);
     const eventId = eventRow.rows[0]?.id ?? null;
 
@@ -795,7 +1020,7 @@ export async function removeDemoData(client) {
       }
     }
   }
-  return { removedFiles: filePaths.length };
+  return { removedFiles: filePaths.length, hidden: false };
 }
 
 async function main() {
@@ -808,9 +1033,11 @@ async function main() {
   try {
     if (process.argv.includes('--kaldir')) {
       const result = await removeDemoData(client);
-      console.info(
-        `Demo oyunları, takımları, hesapları ve dosyaları kaldırıldı (${result.removedFiles} dosya silindi); demo etkinliği tema geçmişi kuralı (0005) nedeniyle taslak durumuna alındı.`,
-      );
+      if (result.hidden) {
+        console.info('Demo etkinlikleri taslak duruma alındı; değiştirilemez sonuç, sponsor veya sertifika kayıtları korundu.');
+      } else {
+        console.info(`Demo oyunları, takımları, hesapları ve dosyaları kaldırıldı (${result.removedFiles} dosya silindi).`);
+      }
     } else {
       const result = await seedDemoData(client);
       console.info(

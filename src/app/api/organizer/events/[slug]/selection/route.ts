@@ -14,7 +14,10 @@ export async function GET(request: Request, {params}: Context) {
     const {slug} = await params;
     const q = new URL(request.url).searchParams;
     if (q.has('documents')) return Response.json({ documents: await getSelectionDocuments(principal,slug,q.get('documents')!) }, {headers});
-    if (q.has('outbox')) return Response.json({ messages: await getSelectionOutbox(principal,slug) }, {headers});
+    if (q.has('outbox')) {
+      const outbox = await getSelectionOutbox(principal,slug);
+      return Response.json({ messages: outbox.rows, messagesTruncated: outbox.truncated }, {headers});
+    }
     const result = await getSelection(principal,slug,{
       status:q.get('status') ?? undefined,category:q.get('category') ?? undefined,
       classYear:q.get('classYear') ?? undefined,department:q.get('department') ?? undefined,

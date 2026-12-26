@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { rejectOpaqueWriteOrigin, requireAuthenticatedPrincipal } from '@/lib/auth/session-service';
+import { rejectUntrustedOrigin, requireAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { authorizeGlobalAction } from '@/lib/auth/authorization-service';
 import {
   consumeOneTimeTokenAndSetPassword,
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
-    rejectOpaqueWriteOrigin(request.headers);
+    rejectUntrustedOrigin(request.headers);
     const body = (await request.json().catch(() => null)) as {
       mode?: unknown;
       targetUserId?: unknown;

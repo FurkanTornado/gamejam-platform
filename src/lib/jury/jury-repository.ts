@@ -333,10 +333,10 @@ export async function listEvaluationHistory(client: DbClient, eventId: string, e
      WHERE h.event_id = $1::bigint
        AND ($2::bigint IS NULL OR h.evaluation_id = $2::bigint)
      ORDER BY h.id DESC
-     LIMIT 200`,
+       LIMIT 201`,
     [eventId, evaluationId ?? null],
   );
-  return result.rows;
+  return { rows: result.rows.slice(0, 200), truncated: result.rows.length > 200 };
 }
 
 export async function listAwardDefinitions(client: DbClient, eventId: string) {
