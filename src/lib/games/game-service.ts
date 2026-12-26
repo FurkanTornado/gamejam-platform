@@ -949,6 +949,17 @@ export async function pinJuryVersions(
         continue;
       }
 
+      const evalStarted = await client.query<{ started: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM event_jury_evaluations
+           WHERE event_id = $1::bigint AND game_id = $2::bigint
+         ) AS started`,
+        [eventId, game.id],
+      );
+      if (evalStarted.rows[0]?.started) {
+        throw new AppError("CONFLICT", "Değerlendirmesi başlamış oyunun jüri sürümü değiştirilemez.");
+      }
+
       await client.query(
         "UPDATE event_games SET pinned_version_id = $3::bigint, updated_at = clock_timestamp() WHERE event_id = $1::bigint AND id = $2::bigint",
         [eventId, game.id, nextId],
