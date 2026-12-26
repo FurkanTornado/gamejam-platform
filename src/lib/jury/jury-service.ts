@@ -130,7 +130,9 @@ export function validateRubricCriteria(raw: unknown): RubricCriterion[] {
 
   const seenKeys = new Set<string>();
   const criteria: RubricCriterion[] = [];
-  let weightTotalHundredths = 0n;
+  const ZERO = BigInt(0);
+  const HUNDRED_SCALED = BigInt(10000);
+  let weightTotalHundredths = ZERO;
 
   for (let i = 0; i < raw.length; i += 1) {
     const item = parseObject(raw[i], `Ölçüt ${i + 1}`);
@@ -177,7 +179,7 @@ export function validateRubricCriteria(raw: unknown): RubricCriterion[] {
     }
 
     const weightScaled = scaleDecimalToHundredths(weight);
-    if (weightScaled === null || weightScaled <= 0n || weightScaled > 10000n) {
+    if (weightScaled === null || weightScaled <= ZERO || weightScaled > HUNDRED_SCALED) {
       throw new AppError('VALIDATION_ERROR', `Ölçüt ${i + 1} ağırlığı pozitif ve en fazla 100 olmalıdır.`);
     }
     weightTotalHundredths += weightScaled;
@@ -185,7 +187,7 @@ export function validateRubricCriteria(raw: unknown): RubricCriterion[] {
     criteria.push({ key: rawKey, name, description, minScore, maxScore, weight });
   }
 
-  if (weightTotalHundredths !== 10000n) {
+  if (weightTotalHundredths !== HUNDRED_SCALED) {
     throw new AppError('VALIDATION_ERROR', 'Ölçüt ağırlıklarının toplamı tam 100 olmalıdır.');
   }
 

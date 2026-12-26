@@ -1,5 +1,11 @@
 import type { RubricCriterion } from './jury-types';
 
+const ZERO = BigInt(0);
+const ONE = BigInt(1);
+const TWO = BigInt(2);
+const TEN = BigInt(10);
+const HUNDRED = BigInt(100);
+
 /**
  * Exact rational arithmetic using BigInt so criterion normalization,
  * weighted sums, averages, and tie-breaking are completely immune to
@@ -11,27 +17,27 @@ export type Rational = {
 };
 
 function absBigInt(value: bigint): bigint {
-  return value < 0n ? -value : value;
+  return value < ZERO ? -value : value;
 }
 
 function gcd(a: bigint, b: bigint): bigint {
   let x = absBigInt(a);
   let y = absBigInt(b);
-  while (y !== 0n) {
+  while (y !== ZERO) {
     const t = x % y;
     x = y;
     y = t;
   }
-  return x === 0n ? 1n : x;
+  return x === ZERO ? ONE : x;
 }
 
-export function rational(num: bigint, den = 1n): Rational {
-  if (den === 0n) throw new Error('Division by zero in rational math');
-  if (den < 0n) {
+export function rational(num: bigint, den = ONE): Rational {
+  if (den === ZERO) throw new Error('Division by zero in rational math');
+  if (den < ZERO) {
     num = -num;
     den = -den;
   }
-  if (num === 0n) return { num: 0n, den: 1n };
+  if (num === ZERO) return { num: ZERO, den: ONE };
   const g = gcd(num, den);
   return { num: num / g, den: den / g };
 }
@@ -44,7 +50,7 @@ export function decimalToRational(value: number | string): Rational {
   const negative = raw.startsWith('-');
   const unsigned = negative ? raw.slice(1) : raw;
   const [intPart, fracPart = ''] = unsigned.split('.');
-  const scale = 10n ** BigInt(fracPart.length);
+  const scale = TEN ** BigInt(fracPart.length);
   const digits = BigInt(intPart + fracPart);
   return rational(negative ? -digits : digits, scale);
 }
@@ -78,16 +84,16 @@ export function cmpR(a: Rational, b: Rational): number {
  * matching PostgreSQL numeric round(val, 2).
  */
 export function rationalToFixed(r: Rational, decimals = 2): string {
-  const negative = r.num < 0n;
+  const negative = r.num < ZERO;
   const absNum = absBigInt(r.num);
-  const scale = 10n ** BigInt(decimals);
+  const scale = TEN ** BigInt(decimals);
   const scaled = absNum * scale;
   const quotient = scaled / r.den;
   const remainder = scaled % r.den;
-  const rounded = remainder * 2n >= r.den ? quotient + 1n : quotient;
+  const rounded = remainder * TWO >= r.den ? quotient + ONE : quotient;
   const intPart = rounded / scale;
   const fracPart = (rounded % scale).toString().padStart(decimals, '0');
-  const sign = negative && rounded !== 0n ? '-' : '';
+  const sign = negative && rounded !== ZERO ? '-' : '';
   return decimals > 0 ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
 }
 
@@ -145,22 +151,22 @@ export function computeRankedScores(
 
     const criterionSums = new Map<string, Rational>();
     for (const criterion of criteria) {
-      criterionSums.set(criterion.key, rational(0n));
+      criterionSums.set(criterion.key, rational(ZERO));
     }
 
-    let totalSum = rational(0n);
+    let totalSum = rational(ZERO);
 
     for (const evaluation of game.evaluations) {
-      let evalTotal = rational(0n);
+      let evalTotal = rational(ZERO);
       for (const criterion of criteria) {
         const rawScore = evaluation.scores[criterion.key];
         const minR = decimalToRational(criterion.minScore);
         const maxR = decimalToRational(criterion.maxScore);
         const scoreR = decimalToRational(rawScore);
         const rangeR = subR(maxR, minR);
-        const normalized = divR(mulR(subR(scoreR, minR), rational(100n)), rangeR);
+        const normalized = divR(mulR(subR(scoreR, minR), rational(HUNDRED)), rangeR);
         const weightR = decimalToRational(criterion.weight);
-        evalTotal = addR(evalTotal, divR(mulR(normalized, weightR), rational(100n)));
+        evalTotal = addR(evalTotal, divR(mulR(normalized, weightR), rational(HUNDRED)));
         criterionSums.set(criterion.key, addR(criterionSums.get(criterion.key)!, normalized));
       }
       totalSum = addR(totalSum, evalTotal);

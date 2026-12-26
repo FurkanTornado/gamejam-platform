@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import { getDatabasePool } from "@/lib/db/pool";
 import { AppError } from "@/lib/errors/app-error";
 import type { AuthenticatedPrincipal } from "@/lib/auth/roles";
@@ -30,7 +31,7 @@ async function isAccountActive(
 }
 
 async function hasPinnedJuryAccess(
-  client: { query: <T extends Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }> },
+  client: PoolClient,
   eventId: string,
   gameId: string,
   versionId: string,
