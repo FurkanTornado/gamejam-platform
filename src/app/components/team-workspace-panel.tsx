@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./team-jam.module.css";
-import { AnyRow, countdown, json, kindLabels, localInput, post, roleLabels, statusLabels } from "./team-jam-ui";
+import { AnyRow, countdown, formatMissingInputs, json, kindLabels, localInput, post, roleLabels, statusLabels } from "./team-jam-ui";
 
 export function TeamWorkspacePanel({
   slug,
@@ -319,7 +319,7 @@ export function TeamWorkspacePanel({
           )}
           {inputs.isParticipant && inputs.own?.missingInputs?.length > 0 && (
             <p className={styles.muted} role="status">
-              Eksik yanıt: {inputs.own.missingInputs.map((item: AnyRow) => `${kindLabels[item.kind]} ${item.count}`).join(", ")}
+              Eksik yanıt: {formatMissingInputs(inputs.own.missingInputs)}
             </p>
           )}
           {preservedEntries.length > 0 && (
