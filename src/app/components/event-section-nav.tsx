@@ -10,7 +10,11 @@ export type EventSectionKey =
   | 'team'
   | 'support'
   | 'announcements'
-  | 'social';
+  | 'social'
+  | 'jury'
+  | 'vote'
+  | 'results'
+  | 'certificates';
 
 type EventSectionNavProps = {
   slug: string;
@@ -61,6 +65,7 @@ export function EventSectionNav({
   const canSeePayouts = [...activeRoles].some((role) => PAYOUT_LINK_ROLES.has(role));
   const canSeeTeam = [...activeRoles].some((role) => TEAM_LINK_ROLES.has(role));
   const canSeeSupport = [...activeRoles].some((role) => SUPPORT_LINK_ROLES.has(role));
+  const canSeeJury = activeRoles.has('jury');
   const baseHref = `/events/${encodeURIComponent(slug)}`;
 
   const items: SectionLink[] = [];
@@ -86,6 +91,12 @@ export function EventSectionNav({
     items.push({ key: 'announcements', href: `${baseHref}/announcements`, label: 'Duyurular' });
     items.push({ key: 'social', href: `${baseHref}/social`, label: 'Sosyal alan' });
   }
+  if (canSeeJury) {
+    items.push({ key: 'jury', href: `${baseHref}/jury`, label: 'Jüri' });
+  }
+  items.push({ key: 'vote', href: `${baseHref}/vote`, label: 'Oylama' });
+  items.push({ key: 'results', href: `${baseHref}/results`, label: 'Sonuçlar' });
+  items.push({ key: 'certificates', href: `${baseHref}/certificates`, label: 'Belgelerim' });
 
   if (items.length <= 1) return null;
 

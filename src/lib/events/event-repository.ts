@@ -90,3 +90,42 @@ export async function findVisitorEventBySlug(slug: string): Promise<GameJamEvent
 
   return result.rows[0] ? mapEvent(result.rows[0]) : null;
 }
+
+export async function findVisibleEventBySlugForPrincipal(
+  slug: string,
+  principal: { userId: string; globalRoles: readonly string[] } | null,
+): Promise<{ id: string; slug: string; name: string; status: string; isPublic: boolean } | null> {
+  const result = await getDatabasePool().query<{
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    isPublic: boolean;
+  }>(
+    `SELECT event.id::text AS id,
+            event.slug,
+            event.name,
+            event.status,
+            (COALESCE(event.settings #>> '{visibility,public}', 'false') = 'true') AS "isPublic"
+     FROM events AS event
+     WHERE event.slug = $1
+     LIMIT 1`,
+    [slug],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  if ((row.status === 'published' || row.status === 'archived') && row.isPublic) {
+    return row;
+  }
+  if (!principal) return null;
+  if (principal.globalRoles.includes('system_admin')) return row;
+
+  const memberRes = await getDatabasePool().query<{ ok: boolean }>(
+    `SELECT EXISTS(
+       SELECT 1 FROM event_memberships
+       WHERE event_id = $1::bigint AND user_id = $2 AND status = 'active'
+     ) AS ok`,
+    [row.id, principal.userId],
+  );
+  return memberRes.rows[0]?.ok ? row : null;
+}

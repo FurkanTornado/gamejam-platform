@@ -126,6 +126,21 @@ export function OrganizerHeader({ authenticated = false, event }: OrganizerHeade
             label: 'Sponsor ve bütçe',
             active: pathname === `${baseEventHref}/budget`,
           },
+          {
+            href: `${baseEventHref}/jury`,
+            label: 'Jüri',
+            active: pathname === `${baseEventHref}/jury`,
+          },
+          {
+            href: `${baseEventHref}/results`,
+            label: 'Sonuçlar',
+            active: pathname === `${baseEventHref}/results`,
+          },
+          {
+            href: `${baseEventHref}/certificates`,
+            label: 'Sertifikalar',
+            active: pathname === `${baseEventHref}/certificates`,
+          },
         ]
       : [];
 

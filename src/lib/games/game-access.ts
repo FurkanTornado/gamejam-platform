@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { PoolClient } from "pg";
 import { getDatabasePool } from "@/lib/db/pool";
 import { AppError } from "@/lib/errors/app-error";
 import type { AuthenticatedPrincipal } from "@/lib/auth/roles";
@@ -29,6 +30,40 @@ async function isAccountActive(
   return result.rows[0]?.active ?? false;
 }
 
+async function hasPinnedJuryAccess(
+  client: PoolClient,
+  eventId: string,
+  gameId: string,
+  versionId: string,
+  pinnedVersionId: string | null,
+  teamId: string | null,
+  userId: string,
+): Promise<boolean> {
+  if (!pinnedVersionId || pinnedVersionId !== versionId) return false;
+  if (!(await hasActiveRole(client, eventId, userId, ["jury"]))) return false;
+  if (teamId) {
+    const ownTeam = await client.query<{ isMember: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM event_team_memberships
+         WHERE event_id = $1::bigint AND team_id = $2::bigint AND user_id = $3 AND active
+       ) AS "isMember"`,
+      [eventId, teamId, userId],
+    );
+    if (ownTeam.rows[0]?.isMember) return false;
+  }
+  const assigned = await client.query<{ allowed: boolean }>(
+    `SELECT EXISTS(
+       SELECT 1 FROM event_jury_assignments
+       WHERE event_id = $1::bigint
+         AND jury_user_id = $2
+         AND active
+         AND (scope = 'all' OR (scope = 'selected' AND game_id = $3::bigint))
+     ) AS allowed`,
+    [eventId, userId, gameId],
+  );
+  return assigned.rows[0]?.allowed ?? false;
+}
+
 export async function createGamePreviewToken(
   principal: AuthenticatedPrincipal,
   versionId: string,
@@ -37,22 +72,44 @@ export async function createGamePreviewToken(
     throw new AppError("VALIDATION_ERROR", "Oyun sürüm kimliği geçersiz.");
   }
   const db = getDatabasePool();
-  const row = await db.query<{ eventId: string; teamId: string | null }>(
-    `SELECT v.event_id::text AS "eventId", g.team_id::text AS "teamId"
+  const row = await db.query<{
+    eventId: string;
+    gameId: string;
+    teamId: string | null;
+    pinnedVersionId: string | null;
+  }>(
+    `SELECT v.event_id::text AS "eventId",
+            g.id::text AS "gameId",
+            g.team_id::text AS "teamId",
+            g.pinned_version_id::text AS "pinnedVersionId"
      FROM event_game_versions v
      JOIN event_games g ON g.id = v.game_id AND g.event_id = v.event_id
      WHERE v.id = $1::bigint`,
     [versionId],
   );
   if (!row.rows[0]) throw new AppError("NOT_FOUND", "Oyun sürümü bulunamadı.");
+  const game = row.rows[0];
   const client = await db.connect();
   try {
     if (!(await isAccountActive(client, principal.userId))) {
       throw new AppError("FORBIDDEN", "Etkin kullanıcı hesabı gerekir.");
     }
-    const organizer = await hasActiveRole(client, row.rows[0].eventId, principal.userId, ["organizer"]);
-    const team = await findActiveTeamForUser(client, row.rows[0].eventId, principal.userId);
-    if (!organizer && (!team || team.teamId !== row.rows[0].teamId)) {
+    const organizer = await hasActiveRole(client, game.eventId, principal.userId, ["organizer"]);
+    const team = await findActiveTeamForUser(client, game.eventId, principal.userId);
+    const isTeamMember = Boolean(team && team.teamId === game.teamId);
+    const isJury =
+      !organizer &&
+      !isTeamMember &&
+      (await hasPinnedJuryAccess(
+        client,
+        game.eventId,
+        game.gameId,
+        versionId,
+        game.pinnedVersionId,
+        game.teamId,
+        principal.userId,
+      ));
+    if (!organizer && !isTeamMember && !isJury) {
       throw new AppError("FORBIDDEN", "Bu sürüm için ön izleme yetkiniz yok.");
     }
   } finally {
@@ -77,8 +134,18 @@ export async function authorizeGameVersionPath(
   }
   const client = await getDatabasePool().connect();
   try {
-    const row = await client.query<{ eventId: string; teamId: string | null; published: boolean }>(
-      `SELECT v.event_id::text AS "eventId", g.team_id::text AS "teamId", g.published_version_id = v.id AS published
+    const row = await client.query<{
+      eventId: string;
+      gameId: string;
+      teamId: string | null;
+      pinnedVersionId: string | null;
+      published: boolean;
+    }>(
+      `SELECT v.event_id::text AS "eventId",
+              g.id::text AS "gameId",
+              g.team_id::text AS "teamId",
+              g.pinned_version_id::text AS "pinnedVersionId",
+              g.published_version_id = v.id AS published
        FROM event_game_versions v
        JOIN event_games g ON g.id = v.game_id AND g.event_id = v.event_id
        WHERE v.id = $1::bigint`,
@@ -115,7 +182,20 @@ export async function authorizeGameVersionPath(
     }
     const organizer = await hasActiveRole(client, game.eventId, claims.userId, ["organizer"]);
     const team = await findActiveTeamForUser(client, game.eventId, claims.userId);
-    if (!organizer && (!team || !game.teamId || team.teamId !== game.teamId)) {
+    const isTeamMember = Boolean(team && game.teamId && team.teamId === game.teamId);
+    const isJury =
+      !organizer &&
+      !isTeamMember &&
+      (await hasPinnedJuryAccess(
+        client,
+        game.eventId,
+        game.gameId,
+        versionId,
+        game.pinnedVersionId,
+        game.teamId,
+        claims.userId,
+      ));
+    if (!organizer && !isTeamMember && !isJury) {
       throw new AppError("NOT_FOUND", "Oyun sürümü bulunamadı.");
     }
     return { public: false, userId: claims.userId };

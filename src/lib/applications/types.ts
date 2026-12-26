@@ -82,6 +82,7 @@ export const OUTBOX_MESSAGE_TYPES = [
   'event_announcement',
   'reminder_application_deadline', 'reminder_participation_deadline',
   'reminder_training_start', 'reminder_game_submission_deadline', 'reminder_jury_deadline',
+  'results_published',
 ] as const;
 export type OutboxMessageType = (typeof OUTBOX_MESSAGE_TYPES)[number];
 

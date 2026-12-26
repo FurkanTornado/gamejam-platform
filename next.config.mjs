@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  serverExternalPackages: ['pdfkit'],
+  outputFileTracingIncludes: {
+    '/api/certificates/*/pdf': ['./src/lib/certificates/fonts/**/*'],
+  },
   async headers() {
     return [
       {

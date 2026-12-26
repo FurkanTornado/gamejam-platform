@@ -14,6 +14,7 @@ import {
   cancelIneligibleOutboxRows,
   enqueueDueOutboxNotificationsForEvent,
 } from '@/lib/announcements/announcement-repository';
+import { enqueueDueScheduledResultsEmails } from '@/lib/jury/jury-repository';
 import type { SyntheticLocalMailboxMessage } from '@/lib/applications/types';
 
 export type OutboxDispatchResult = {
@@ -57,6 +58,7 @@ export async function dispatchLocalSyntheticOutboxBatch(options: {
       // Lock events row first so concurrent enqueue + outbox dispatch follow one lock order.
       await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [options.eventId]);
     }
+    await enqueueDueScheduledResultsEmails(client, options.eventId);
     await cancelIneligibleOutboxRows(client, options.eventId ?? null);
     const claimed = await claimDueOutboxRowsForProcessing(client, limit, options.eventId);
 
