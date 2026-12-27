@@ -1532,6 +1532,45 @@ export type PublishedWinnerInfo = {
   publishAt: string;
 };
 
+export async function getLatestPublishedWinnerDestination(): Promise<string | null> {
+  const result = await getDatabasePool().query<{
+    eventId: string;
+    eventSlug: string;
+    results: SnapshotGameResult[];
+  }>(
+    `SELECT e.id::text AS "eventId", e.slug AS "eventSlug", s.results
+     FROM event_result_snapshots s
+     JOIN events e ON e.id = s.event_id
+     WHERE e.status IN ('published', 'archived')
+       AND COALESCE(e.settings #>> '{visibility,public}', 'false') = 'true'
+       AND s.status = 'published'
+       AND s.publish_at IS NOT NULL
+       AND s.publish_at <= clock_timestamp()
+     ORDER BY s.publish_at DESC, s.snapshot_number DESC, e.id DESC
+     LIMIT 1`,
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+
+  const firstPlace = row.results.filter((game) => game.rank === 1);
+  if (firstPlace.length === 0) return null;
+  if (firstPlace.length > 1 || firstPlace.some((game) => game.tied)) {
+    return `/events/${encodeURIComponent(row.eventSlug)}/results`;
+  }
+
+  const game = firstPlace[0];
+  const published = await getDatabasePool().query<{ visible: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM event_games
+       WHERE event_id = $1::bigint AND slug = $2 AND published_version_id IS NOT NULL
+     ) AS visible`,
+    [row.eventId, game.slug],
+  );
+  return published.rows[0]?.visible
+    ? `/games/${encodeURIComponent(game.slug)}`
+    : `/events/${encodeURIComponent(row.eventSlug)}/results`;
+}
+
 /**
  * Returns winner showcase metadata ONLY when the event's visible published
  * snapshot places this game at rank 1. Before publish_at, always returns null
@@ -1557,7 +1596,6 @@ export async function getPublishedWinnerForGameSlug(gameSlug: string): Promise<P
      JOIN event_result_snapshots s ON s.event_id = g.event_id
      WHERE g.slug = $1
        AND g.published_version_id IS NOT NULL
-       AND NOT g.is_demo
        AND s.status = 'published'
        AND s.publish_at IS NOT NULL
        AND s.publish_at <= clock_timestamp()

@@ -1,0 +1,56 @@
+.accountPage {
+  display: grid;
+  gap: 18px;
+  padding-block: 24px 48px;
+}
+
+.accountHeader,
+.accountCard {
+  padding: clamp(20px, 3.5vw, 30px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-subtle);
+}
+
+.accountHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.accountHeader h1,
+.accountCard h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.accountEmail,
+.eventRoles {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+}
+
+.eventRoles {
+  margin: 0 0 6px;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.accountLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 560px) {
+  .accountHeader {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

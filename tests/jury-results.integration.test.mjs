@@ -529,6 +529,88 @@ test('scoring math, tie-breaking, missing jury exclusion, pre-publish gating, ou
   assert.equal(oldStatus.rows[0].status, 'superseded');
 });
 
+test('published demo winner lookup and shared first-place destination stay public and isolated', async () => {
+  const { jurySvc } = mods;
+  const eventSlug = `demo-winner-${randomUUID().slice(0, 8)}`;
+  const event = await pool.query(
+    `INSERT INTO events(slug, name, event_year, event_date, location, description, status)
+     VALUES ($1, $2, EXTRACT(YEAR FROM CURRENT_DATE)::int, CURRENT_DATE, 'Test', 'Sentetik demo sonucu', 'published')
+     RETURNING id::text AS id`,
+    [eventSlug, `Demo Kazanan Testi ${eventSlug}`],
+  );
+  const eventId = event.rows[0].id;
+  const organizer = await makeUser('demoWinnerOrganizer');
+
+  async function makeDemoGame(slug, title) {
+    const game = await pool.query(
+      `INSERT INTO event_games(event_id, slug, is_demo)
+       VALUES ($1::bigint, $2, true) RETURNING id::text AS id`,
+      [eventId, slug],
+    );
+    const version = await pool.query(
+      `INSERT INTO event_game_versions(event_id, game_id, version_number, submitted_by, submission_key, snapshot)
+       VALUES ($1::bigint, $2::bigint, 1, $3, $4, $5::jsonb) RETURNING id::text AS id`,
+      [eventId, game.rows[0].id, organizer.id, `demo-win-${randomUUID().slice(0, 10)}`, JSON.stringify({ title })],
+    );
+    await pool.query(
+      `UPDATE event_games SET published_version_id = $2::bigint, published_at = clock_timestamp()
+       WHERE event_id = $1::bigint AND id = $3::bigint`,
+      [eventId, version.rows[0].id, game.rows[0].id],
+    );
+    return { gameId: game.rows[0].id, versionId: version.rows[0].id, slug, title };
+  }
+
+  const first = await makeDemoGame(`demo-first-${randomUUID().slice(0, 5)}`, 'Demo Birinci');
+  const second = await makeDemoGame(`demo-second-${randomUUID().slice(0, 5)}`, 'Demo İkinci');
+  const shared = await makeDemoGame(`demo-shared-${randomUUID().slice(0, 5)}`, 'Demo Paylaşılan');
+  const results = [
+    { ...first, versionNumber: 1, teamId: null, teamName: 'Sentetik Takım A', members: [], score: '95.00', criterionAverages: { design: '95.00' }, rank: 1, tied: true, evaluationCount: 2 },
+    { ...second, versionNumber: 1, teamId: null, teamName: 'Sentetik Takım B', members: [], score: '80.00', criterionAverages: { design: '80.00' }, rank: 2, tied: false, evaluationCount: 2 },
+    { ...shared, versionNumber: 1, teamId: null, teamName: 'Sentetik Takım C', members: [], score: '95.00', criterionAverages: { design: '95.00' }, rank: 1, tied: true, evaluationCount: 2 },
+  ];
+  const scheduledResults = results.map((game, index) => ({
+    ...game,
+    rank: index + 1,
+    tied: false,
+  }));
+  await pool.query(
+    `INSERT INTO event_result_snapshots(
+       event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+       rubric_snapshot, finalized_by, publish_at, published_by, published_at
+     ) VALUES (
+       $1::bigint, 1, 'published', $2::jsonb, '[]'::jsonb, '[]'::jsonb,
+       $3::jsonb, $4, clock_timestamp() + interval '1 day', $4, clock_timestamp()
+     )`,
+    [eventId, JSON.stringify(scheduledResults), JSON.stringify([{ key: 'design', name: 'Tasarım', weight: 100 }]), organizer.id],
+  );
+  const beforeScheduledPublish = await jurySvc.getLatestPublishedWinnerDestination();
+  assert.notEqual(beforeScheduledPublish, `/games/${first.slug}`);
+  assert.equal(await jurySvc.getPublishedWinnerForGameSlug(first.slug), null);
+
+  await pool.query(
+    `UPDATE event_result_snapshots
+     SET status = 'revoked', revoked_by = $2, revoked_at = clock_timestamp(), revoke_reason = 'Sentetik zaman kontrolü'
+     WHERE event_id = $1::bigint AND snapshot_number = 1`,
+    [eventId, organizer.id],
+  );
+  await pool.query(
+    `INSERT INTO event_result_snapshots(
+       event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+       rubric_snapshot, finalized_by, publish_at, published_by, published_at
+     ) VALUES (
+       $1::bigint, 2, 'published', $2::jsonb, '[]'::jsonb, '[]'::jsonb,
+       $3::jsonb, $4, clock_timestamp(), $4, clock_timestamp()
+     )`,
+    [eventId, JSON.stringify(results), JSON.stringify([{ key: 'design', name: 'Tasarım', weight: 100 }]), organizer.id],
+  );
+
+  const demoWinner = await jurySvc.getPublishedWinnerForGameSlug(first.slug);
+  assert.ok(demoWinner && demoWinner.rank === 1);
+  assert.equal(demoWinner.tied, true);
+  assert.equal(await jurySvc.getPublishedWinnerForGameSlug(second.slug), null);
+  assert.equal(await jurySvc.getLatestPublishedWinnerDestination(), `/events/${eventSlug}/results`);
+});
+
 test('correction prep/publish/schedule/revoke atomicity, voting lock, outbox dispatch, public payload sanitization, and unicode', async () => {
   const { jurySvc, votingSvc, outboxSvc } = mods;
   const s = await setupScenario();

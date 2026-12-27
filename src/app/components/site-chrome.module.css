@@ -51,14 +51,15 @@
 .primaryNav {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .navLink {
   position: relative;
-  padding: 8px 14px;
+  padding: 8px 10px;
   border-radius: var(--radius-xs);
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
@@ -89,8 +90,13 @@
 .tools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
+}
+
+.accountLink {
+  color: var(--text-primary);
+  font-weight: 650;
 }
 
 .toolBtn {
@@ -257,11 +263,17 @@
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   .primaryNav {
     display: none;
   }
 
+  .accountLink {
+    padding-inline: 7px;
+  }
+}
+
+@media (max-width: 640px) {
   .toolLabel {
     display: none;
   }
