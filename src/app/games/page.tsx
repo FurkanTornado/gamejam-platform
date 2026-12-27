@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import Link from 'next/link';
 import { SiteHeader } from '@/app/components/site-header';
 import { GameCard } from '@/app/components/game-card';
 import { GamesLoading } from '@/app/games/games-loading';
@@ -47,10 +48,14 @@ async function GamesContent({ searchParams }: { searchParams: SearchParams }) {
   const genreChoices = getGenreChoices(games);
   const requestedGenre = typeof query.tur === 'string' ? normalizeGenre(query.tur) : '';
   const selectedGenre = genreChoices.find((choice) => choice.key === requestedGenre) ?? null;
-  const filteredGames = selectedGenre
-    ? games.filter((game) => typeof game.genre === 'string' && normalizeGenre(game.genre) === selectedGenre.key)
-    : games;
   const winners = new Set(winnerSlugs);
+  const orderedGames = [
+    ...games.filter((game) => winners.has(String(game.slug))),
+    ...games.filter((game) => !winners.has(String(game.slug))),
+  ];
+  const filteredGames = selectedGenre
+    ? orderedGames.filter((game) => typeof game.genre === 'string' && normalizeGenre(game.genre) === selectedGenre.key)
+    : orderedGames;
 
   return (
     <main id="icerik" tabIndex={-1} className={styles.page}>
@@ -60,14 +65,22 @@ async function GamesContent({ searchParams }: { searchParams: SearchParams }) {
         <p>Game jam takımlarının yayımladığı oyunları keşfet. Her oyun, takımın gönderdiği son onaylı sürümle burada yer alır.</p>
       </header>
 
-      <form className={filterStyles.form} method="get" action="/games" aria-label="Oyunları türe göre filtrele">
-        <label className={filterStyles.label} htmlFor="games-genre-filter">Tür</label>
-        <select id="games-genre-filter" className={filterStyles.select} name="tur" defaultValue={selectedGenre?.label ?? ''}>
-          <option value="">Tümü</option>
-          {genreChoices.map((choice) => <option key={choice.key} value={choice.label}>{choice.label}</option>)}
-        </select>
-        <button className="btn btn-primary" type="submit">Filtrele</button>
-      </form>
+      {genreChoices.length > 1 && (
+        <nav className={filterStyles.filters} aria-label="Oyunları türe göre filtrele">
+          <Link className={filterStyles.chip} href="/games" scroll={false} aria-current={selectedGenre ? undefined : 'true'}>Tümü</Link>
+          {genreChoices.map((choice) => (
+            <Link
+              key={choice.key}
+              className={filterStyles.chip}
+              href={`/games?tur=${encodeURIComponent(choice.label)}`}
+              scroll={false}
+              aria-current={selectedGenre?.key === choice.key ? 'true' : undefined}
+            >
+              {choice.label}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       <p className={filterStyles.count} aria-live="polite">
         {selectedGenre ? `${selectedGenre.label} türünde ` : ''}{filteredGames.length} oyun listeleniyor

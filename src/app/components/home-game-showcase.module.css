@@ -62,14 +62,15 @@
   display: grid;
   flex: 0 0 100%;
   min-width: 0;
-  grid-template-columns: minmax(0, 1.12fr) minmax(260px, 0.88fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   scroll-snap-align: start;
 }
 
 .media {
   position: relative;
   min-width: 0;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 21 / 9;
   overflow: hidden;
   background: var(--surface-band);
 }
@@ -110,12 +111,12 @@
 }
 
 .copy {
-  display: flex;
+  display: grid;
   min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  padding: clamp(22px, 3.4vw, 42px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 32px;
+  padding: clamp(20px, 2.6vw, 32px);
 }
 
 .meta {
@@ -139,18 +140,26 @@
 }
 
 .description {
-  margin: 12px 0 0;
+  max-width: 62ch;
+  margin: 10px 0 0;
   color: var(--text-muted);
-  line-height: 1.65;
+  line-height: 1.6;
+}
+
+.meta,
+.gameTitle,
+.description {
+  grid-column: 1;
 }
 
 .action {
   display: inline-flex;
+  grid-row: 1 / span 3;
+  grid-column: 2;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  min-height: 46px;
-  margin-top: 24px;
+  min-height: 48px;
   padding: 10px 15px;
   border-radius: var(--radius-xs);
   background: var(--accent-primary);
@@ -229,16 +238,19 @@
 }
 
 @media (max-width: 760px) {
-  .slide {
-    grid-template-columns: 1fr;
-  }
-
   .media {
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 16 / 10;
   }
 
   .copy {
-    min-height: 230px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .action {
+    grid-row: auto;
+    grid-column: 1;
+    margin-top: 20px;
   }
 }
 

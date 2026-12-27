@@ -185,10 +185,15 @@ test('home game showcase, safe winner priority, server genre filter, and empty g
     assert.match(filtered, new RegExp(first.title));
     assert.match(filtered, new RegExp(second.title));
     assert.doesNotMatch(filtered, new RegExp(third.title));
-    const genreOptions = [...filtered.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map((match) => match[2]);
+    const genreOptions = [...filtered.matchAll(/<a[^>]*href="\/games\?tur=[^"]+"[^>]*>([^<]+)<\/a>/g)].map((match) => match[1]);
     assert.equal(genreOptions.filter((label) => label.trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR') === 'izometrik').length, 1, 'Turkish case and whitespace variants collapse to one option');
-    assert.match(filtered, /name="tur"/);
-    assert.match(filtered, /method="get"/);
+    const activeChoices = [...filtered.matchAll(/<a[^>]*aria-current="true"[^>]*>([^<]+)<\/a>/g)].map((match) => match[1]);
+    assert.equal(activeChoices.length, 1, 'exactly one genre choice is marked as active');
+    assert.equal(activeChoices[0].trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR'), 'izometrik');
+
+    const allGames = await (await fetch(`${baseUrl}/games`)).text();
+    const listedSlugs = [...allGames.matchAll(/data-game-slug="([^"]+)" data-game-winner="(true|false)"/g)].map((match) => match[2]);
+    assert.deepEqual(listedSlugs, ['true', 'true', 'false'], 'first-place games open the games list');
 
     const unknownResponse = await fetch(`${baseUrl}/games?tur=not-a-real-genre`);
     const unknown = await unknownResponse.text();

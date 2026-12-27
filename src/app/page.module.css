@@ -111,6 +111,7 @@
 
 .eventsHeading {
   margin: 0 0 22px;
+  padding-top: clamp(42px, 5vw, 64px);
   color: var(--text-primary);
   font-size: var(--text-2xl);
   font-weight: 700;
