@@ -172,6 +172,102 @@
   justify-content: center;
 }
 
+.demoPicker {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--ev-border, var(--border-subtle));
+}
+
+.demoPickerHeading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--ev-text, var(--text-primary));
+}
+
+.demoPickerHint {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--ev-muted, var(--text-muted));
+}
+
+.demoPickerList {
+  display: grid;
+  gap: 8px;
+}
+
+.demoAccountButton {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--ev-border-strong, var(--border-strong));
+  border-radius: var(--radius-sm);
+  background: var(--ev-bg, var(--surface-canvas));
+  color: var(--ev-text, var(--text-primary));
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.demoAccountButton:hover:not(:disabled) {
+  background: var(--ev-accent-soft, var(--surface-hover));
+  border-color: var(--ev-accent, var(--accent-primary));
+}
+
+.demoAccountButton:focus-visible {
+  outline: 2px solid var(--ev-accent, var(--focus-ring));
+  outline-offset: 2px;
+  border-color: var(--ev-accent, var(--focus-ring));
+}
+
+.demoAccountButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.demoAccountText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.demoAccountRole {
+  font-weight: 700;
+  color: var(--ev-text, var(--text-primary));
+}
+
+.demoAccountDesc {
+  font-weight: 400;
+  color: var(--ev-muted, var(--text-muted));
+}
+
+.demoAccountAction {
+  flex-shrink: 0;
+  color: var(--ev-accent, var(--accent-primary));
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.demoDividerLabel {
+  margin: 16px 0 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ev-muted, var(--text-muted));
+}
+
 /* Form temel elemanları */
 .fieldGrid {
   display: grid;
