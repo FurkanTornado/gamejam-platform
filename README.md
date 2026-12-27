@@ -27,7 +27,7 @@ Demo komutu çalıştırıldığı güne göre üç etkinlik ekler: başvurusu a
 npm exec --yes -- pnpm@10.34.10 db:seed:demo
 ```
 
-Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenini (10–128 karakter) verin; ayarlanmazsa hesaplar girişe kapalı oluşturulur. Parolayı koda veya depoya yazmayın. Demo verisini kaldırmak için `npm exec --yes -- pnpm@10.34.10 db:seed:demo -- --kaldir` çalıştırın.
+Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenini (10–128 karakter) verin; ayarlanmazsa hesaplar girişe kapalı oluşturulur. Giriş formunda hazır demo hesap düğmelerini açmak için ayrıca `DEMO_LOGIN_ENABLED=true` verin (varsayılan kapalıdır; canlı demo sitesinde üretim modunda da bu iki ayarla açılır). Yalnız aşağıdaki yedi hesap bu yoldan girebilir; parola yalnız sunucuda ortamdan okunur. Parolayı koda veya depoya yazmayın. Demo verisini kaldırmak için `npm exec --yes -- pnpm@10.34.10 db:seed:demo -- --kaldir` çalıştırın.
 
 | E-posta | Rol | Etkinlikler | Yapabildikleri |
 | --- | --- | --- | --- |
@@ -56,6 +56,7 @@ Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen de�
 - `BETTER_AUTH_SECRET`: sentetik yerel kurulumda en az 32 karakterlik gizli değer.
 - `BETTER_AUTH_URL`: yerel uygulama adresi; HTTPS üretim adresi bildirilirse HSTS açılır.
 - `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR`: üç ayrı özel dosya kökü.
+- `DEMO_LOGIN_ENABLED`: isteğe bağlı; `true` ve `DEMO_ACCOUNT_PASSWORD` dolu iken giriş formunda hazır demo hesap seçimi açılır (varsayılan kapalı).
 - `DEMO_ACCOUNT_PASSWORD`: isteğe bağlı, demo hesap parolası; yalnızca ortamdan sağlanır.
 - `GAME_SCANNER_ADAPTER`, `SOCIAL_SCANNER_ADAPTER`: sentetik testlerde `synthetic_dev`; üretimde kapalıdır.
 

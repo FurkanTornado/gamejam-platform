@@ -71,7 +71,20 @@ test('sign-in return targets keep organizer default and return applicants to all
     getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi'),
     '/events/yerel-game-jam-yayinlandi/apply',
   );
-  for (const section of ['apply', 'participation', 'training', 'payouts', 'team', 'support']) {
+  for (const section of [
+    'apply',
+    'participation',
+    'training',
+    'payouts',
+    'team',
+    'support',
+    'announcements',
+    'social',
+    'jury',
+    'vote',
+    'results',
+    'certificates',
+  ]) {
     assert.equal(
       getSignInReturnTo('applicant', 'yerel-game-jam-yayinlandi', section),
       `/events/yerel-game-jam-yayinlandi/${section}`,
@@ -311,4 +324,118 @@ test('synthetic applicant and organizer sign-in retain session and event authori
   const otherAccountAfterSignOut = await signIn('applicant', applicantReturnTo);
   const otherAccountMe = await authRequest(baseUrl, '/api/me', { cookie: otherAccountAfterSignOut });
   assert.equal(otherAccountMe.response.status, 200, 'a different synthetic account must sign in after sign-out');
+
+  // Verify the six /organizer/sign-in entry points return 200, respect return targets, and reject external hosts.
+  const redirectCases = [
+    {
+      source: `/events/${event.slug}/jury`,
+      expectedSignIn: `/organizer/sign-in?mode=applicant&event=${event.slug}&section=jury`,
+      expectedText: /Başvuru sahibi olarak giriş yap/,
+      expectedAuthenticatedTarget: `/events/${event.slug}/jury`,
+    },
+    {
+      source: `/events/${event.slug}/certificates`,
+      expectedSignIn: `/organizer/sign-in?mode=applicant&event=${event.slug}&section=certificates`,
+      expectedText: /Başvuru sahibi olarak giriş yap/,
+      expectedAuthenticatedTarget: `/events/${event.slug}/certificates`,
+    },
+    {
+      source: `/organizer/events/${event.slug}/jury`,
+      expectedSignIn: '/organizer/sign-in',
+      expectedText: /Organizatör olarak giriş yap/,
+      expectedAuthenticatedTarget: '/organizer/events',
+    },
+    {
+      source: `/organizer/events/${event.slug}/certificates`,
+      expectedSignIn: '/organizer/sign-in',
+      expectedText: /Organizatör olarak giriş yap/,
+      expectedAuthenticatedTarget: '/organizer/events',
+    },
+    {
+      source: `/organizer/events/${event.slug}/results`,
+      expectedSignIn: '/organizer/sign-in',
+      expectedText: /Organizatör olarak giriş yap/,
+      expectedAuthenticatedTarget: '/organizer/events',
+    },
+  ];
+
+  for (const entry of redirectCases) {
+    const redirectRes = await fetch(`${baseUrl}${entry.source}`, { redirect: 'manual' });
+    assert.ok(
+      redirectRes.status >= 300 && redirectRes.status < 400,
+      `expected redirect from ${entry.source}, got ${redirectRes.status}`,
+    );
+    const location = redirectRes.headers.get('location') ?? '';
+    const locationPath = new URL(location, baseUrl);
+    assert.equal(
+      `${locationPath.pathname}${locationPath.search}`,
+      entry.expectedSignIn,
+      `unexpected sign-in redirect from ${entry.source}`,
+    );
+
+    const signInPage = await fetch(`${baseUrl}${entry.expectedSignIn}`);
+    const signInHtml = await signInPage.text();
+    assert.equal(signInPage.status, 200, `${entry.expectedSignIn} should return 200`);
+    assert.match(signInHtml, entry.expectedText);
+
+    const authedSignIn = await fetch(`${baseUrl}${entry.expectedSignIn}`, {
+      headers: { cookie: otherAccountAfterSignOut },
+      redirect: 'manual',
+    });
+    assert.ok(authedSignIn.status >= 300 && authedSignIn.status < 400);
+    assert.equal(
+      new URL(authedSignIn.headers.get('location') ?? '', baseUrl).pathname,
+      entry.expectedAuthenticatedTarget,
+    );
+  }
+
+  // Sixth entry point: voting panel sign-in link.
+  const voteSignInUrl = `/organizer/sign-in?mode=applicant&event=${event.slug}&section=vote`;
+  const voteSignInPage = await fetch(`${baseUrl}${voteSignInUrl}`);
+  const voteSignInHtml = await voteSignInPage.text();
+  assert.equal(voteSignInPage.status, 200, `${voteSignInUrl} should return 200`);
+  assert.match(voteSignInHtml, /Başvuru sahibi olarak giriş yap/);
+  const authedVoteSignIn = await fetch(`${baseUrl}${voteSignInUrl}`, {
+    headers: { cookie: otherAccountAfterSignOut },
+    redirect: 'manual',
+  });
+  assert.ok(authedVoteSignIn.status >= 300 && authedVoteSignIn.status < 400);
+  assert.equal(
+    new URL(authedVoteSignIn.headers.get('location') ?? '', baseUrl).pathname,
+    `/events/${event.slug}/vote`,
+  );
+
+  // Results section is accepted safely as well.
+  const authedResultsSignIn = await fetch(
+    `${baseUrl}/organizer/sign-in?mode=applicant&event=${event.slug}&section=results`,
+    { headers: { cookie: otherAccountAfterSignOut }, redirect: 'manual' },
+  );
+  assert.ok(authedResultsSignIn.status >= 300 && authedResultsSignIn.status < 400);
+  assert.equal(
+    new URL(authedResultsSignIn.headers.get('location') ?? '', baseUrl).pathname,
+    `/events/${event.slug}/results`,
+  );
+
+  // Malicious or invalid query params must fall back to /organizer/events and never leave the site.
+  for (const badQuery of [
+    '?mode=applicant&event=//kotu.test&section=jury',
+    '?mode=applicant&event=https://kotu.test&section=vote',
+    `?mode=applicant&event=${event.slug}&section=//kotu.test`,
+    `?mode=organizer&event=${event.slug}&section=jury`,
+  ]) {
+    const badPage = await fetch(`${baseUrl}/organizer/sign-in${badQuery}`);
+    const badHtml = await badPage.text();
+    assert.equal(badPage.status, 200, `expected 200 fallback for ${badQuery}`);
+    assert.match(badHtml, /Organizatör olarak giriş yap/, `expected organizer fallback for ${badQuery}`);
+
+    const badAuthed = await fetch(`${baseUrl}/organizer/sign-in${badQuery}`, {
+      headers: { cookie: otherAccountAfterSignOut },
+      redirect: 'manual',
+    });
+    assert.ok(badAuthed.status >= 300 && badAuthed.status < 400);
+    const badLocation = badAuthed.headers.get('location') ?? '';
+    const badTarget = new URL(badLocation, baseUrl);
+    assert.equal(badTarget.origin, new URL(baseUrl).origin, `external redirect detected for ${badQuery}: ${badLocation}`);
+    assert.equal(badTarget.pathname, '/organizer/events', `expected /organizer/events fallback for ${badQuery}`);
+  }
 });
