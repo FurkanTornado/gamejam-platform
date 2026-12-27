@@ -1,6 +1,6 @@
 import styles from '@/app/loading.module.css';
 
-export default function GamesLoading() {
+export function GamesLoading() {
   return (
     <main className={styles.page} aria-busy="true" aria-describedby="games-loading-message">
       <p className={styles.eyebrow}>Oyun keşfi</p>

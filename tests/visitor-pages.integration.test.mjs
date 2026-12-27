@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { config } from 'dotenv';
 import { Pool } from 'pg';
+import { seedDemoData } from '../scripts/seed-demo.mjs';
 
 config({ path: '.env.local' });
 
@@ -78,15 +79,23 @@ test('visitor routes show published events and keep drafts and archives in their
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [nextExecutable, 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
     cwd: rootDirectory,
-    env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' },
+    env: { ...process.env, BETTER_AUTH_URL: baseUrl, NEXT_TELEMETRY_DISABLED: '1' },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const demoPassword = process.env.DEMO_ACCOUNT_PASSWORD || 'SyntheticDemo!2026Pass';
+  process.env.DEMO_ACCOUNT_PASSWORD = demoPassword;
   let logs = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { logs = `${logs}${chunk}`.slice(-5000); });
 
   try {
+    const seedClient = await pool.connect();
+    try {
+      await seedDemoData(seedClient);
+    } finally {
+      seedClient.release();
+    }
     await waitForServer(child, baseUrl, () => logs);
     const visitorResponse = await fetch(baseUrl);
     const visitorPage = await visitorResponse.text();
@@ -96,8 +105,7 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.equal(visitorResponse.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
     assert.match(visitorResponse.headers.get('content-security-policy') ?? '', /frame-src 'self'/);
     assert.match(visitorResponse.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
-    const appUrlUsesHttps = /^https:\/\//i.test(process.env.BETTER_AUTH_URL ?? '');
-    assert.equal(Boolean(visitorResponse.headers.get('strict-transport-security')), appUrlUsesHttps);
+    assert.equal(visitorResponse.headers.get('strict-transport-security'), null, 'a local http address must not send HSTS');
     assert.match(visitorPage, /<html lang="tr"/);
     assert.match(visitorPage, /gj-color-mode/);
     assert.match(visitorPage, /prefers-color-scheme: dark/);
@@ -138,7 +146,7 @@ test('visitor routes show published events and keep drafts and archives in their
     const winnerResponse = await fetch(`${baseUrl}/winner`, { redirect: 'manual' });
     assert.equal(winnerResponse.status, 307);
     assert.equal(winnerResponse.headers.get('location'), expectedWinnerTarget);
-    const winnerGameResponse = await fetch(`${baseUrl}/games/demo-yildiz-patikasi`);
+    const winnerGameResponse = await fetch(`${baseUrl}/games/demo-yanki-saati`);
     const winnerGame = await winnerGameResponse.text();
     assert.equal(winnerGameResponse.status, 200);
     assert.match(winnerGame, /Dönemin Birincisi/);
@@ -159,8 +167,10 @@ test('visitor routes show published events and keep drafts and archives in their
     const signInVisitorPage = await signInVisitor.text();
     assert.equal(signInVisitor.status, 200);
     assert.match(signInVisitorPage, /name="email"/);
+    assert.doesNotMatch(signInVisitorPage + submitVisitorPage, /Organizatör olarak giriş yap/);
+    const gamesPage = await (await fetch(`${baseUrl}/games`)).text();
+    assert.ok(gamesPage.indexOf('Ana gezinme') > -1 && gamesPage.indexOf('Ana gezinme') < gamesPage.indexOf('id="icerik"'), 'games list keeps the shared header outside its loading state');
 
-    const demoPassword = process.env.DEMO_ACCOUNT_PASSWORD || 'SyntheticDemo!2026Pass';
     async function signInDemo(email, ip) {
       const response = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
         method: 'POST',
@@ -196,47 +206,65 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(organizerSubmitPage, /takım üyeliğin görünmüyor/);
 
     {
-      const published = await pool.query(
-        `UPDATE event_result_snapshots s SET status = 'superseded'
-         FROM events e
-         WHERE e.id = s.event_id AND e.settings #>> '{visibility,public}' = 'true'
-           AND s.status = 'published' AND s.publish_at <= clock_timestamp()
-         RETURNING e.id::text AS "eventId", e.slug`,
+      const hidden = await pool.query(
+        `UPDATE events e SET settings = jsonb_set(e.settings, '{visibility,public}', 'false'::jsonb)
+         WHERE COALESCE(e.settings #>> '{visibility,public}', 'false') = 'true'
+           AND EXISTS (
+             SELECT 1 FROM event_result_snapshots s
+             WHERE s.event_id = e.id AND s.status = 'published' AND s.publish_at <= clock_timestamp()
+           )
+         RETURNING e.id::text AS "eventId"`,
       );
-      assert.ok(published.rowCount > 0, 'synthetic visible result was superseded for the no-result checks');
+      assert.ok(hidden.rowCount > 0, 'synthetic visible results were hidden for the no-result checks');
 
-      const unavailableWinner = await fetch(`${baseUrl}/winner`);
-      const unavailableWinnerPage = await unavailableWinner.text();
-      assert.equal(unavailableWinner.status, 404);
-      assert.doesNotMatch(unavailableWinnerPage, /Kazanan/);
-      const noWinnerHtml = await (await fetch(baseUrl)).text();
-      const noWinnerRscResponse = await fetch(baseUrl, { headers: { RSC: '1' } });
-      const noWinnerRsc = await noWinnerRscResponse.text();
-      assert.equal(noWinnerRscResponse.status, 200);
-      assert.doesNotMatch(noWinnerHtml, /href="\/winner"/);
-      assert.doesNotMatch(noWinnerRsc, /href="\\?\/winner|href="\/winner/);
+      try {
+        const unavailableWinner = await fetch(`${baseUrl}/winner`);
+        const unavailableWinnerPage = await unavailableWinner.text();
+        assert.equal(unavailableWinner.status, 404);
+        assert.doesNotMatch(unavailableWinnerPage, /Kazanan/);
+        const noWinnerHtml = await (await fetch(baseUrl)).text();
+        const noWinnerRscResponse = await fetch(baseUrl, { headers: { RSC: '1' } });
+        const noWinnerRsc = await noWinnerRscResponse.text();
+        assert.equal(noWinnerRscResponse.status, 200);
+        assert.doesNotMatch(noWinnerHtml, /href="\/winner"/);
+        assert.doesNotMatch(noWinnerRsc, /href="\\?\/winner|href="\/winner/);
 
-      const archiveEvent = published.rows.find((row) => row.slug === 'demo-game-jam-arsiv');
-      assert.ok(archiveEvent, 'archived synthetic demo event is available for scheduled-result check');
-      await pool.query(
-        `INSERT INTO event_result_snapshots (
-           event_id, snapshot_number, status, results, awards, peoples_choice_summary,
-           rubric_snapshot, finalized_by, publish_at, published_by, published_at
-         ) SELECT
-           $1::bigint, 2, 'published', previous.results, previous.awards,
-           previous.peoples_choice_summary, previous.rubric_snapshot,
-           'demo-account-organizer', clock_timestamp() + interval '1 day',
-           'demo-account-organizer', clock_timestamp()
-         FROM event_result_snapshots previous
-         WHERE previous.event_id = $1::bigint AND previous.snapshot_number = 1`,
-        [archiveEvent.eventId],
-      );
-      const futureWinner = await fetch(`${baseUrl}/winner`);
-      assert.equal(futureWinner.status, 404);
-      const futureWinnerHtml = await (await fetch(baseUrl)).text();
-      const futureWinnerRsc = await (await fetch(baseUrl, { headers: { RSC: '1' } })).text();
-      assert.doesNotMatch(futureWinnerHtml, /href="\/winner"/);
-      assert.doesNotMatch(futureWinnerRsc, /href="\\?\/winner|href="\/winner/);
+        const futureEvent = await pool.query(
+          `INSERT INTO events (slug, name, event_year, description, event_date, status, settings)
+           SELECT 'sentetik-ileri-tarihli-sonuc', 'Sentetik İleri Tarihli Sonuç', event_year, description, event_date,
+                  'archived', jsonb_set(settings, '{visibility,public}', 'true'::jsonb)
+           FROM events WHERE slug = 'demo-game-jam-arsiv'
+           ON CONFLICT (slug) DO UPDATE SET settings = EXCLUDED.settings
+           RETURNING id::text`,
+        );
+        await pool.query(
+          `INSERT INTO event_result_snapshots (
+             event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+             rubric_snapshot, finalized_by, publish_at, published_by, published_at
+           ) SELECT
+             $1::bigint, 1, 'published', previous.results, previous.awards,
+             previous.peoples_choice_summary, previous.rubric_snapshot,
+             'demo-account-organizer', clock_timestamp() + interval '10 years',
+             'demo-account-organizer', clock_timestamp()
+           FROM event_result_snapshots previous JOIN events e ON e.id = previous.event_id
+           WHERE e.slug = 'demo-game-jam-arsiv' AND previous.status = 'published'
+             AND NOT EXISTS (SELECT 1 FROM event_result_snapshots WHERE event_id = $1::bigint)`,
+          [futureEvent.rows[0].id],
+        );
+        const futureWinner = await fetch(`${baseUrl}/winner`);
+        assert.equal(futureWinner.status, 404);
+        const futureWinnerHtml = await (await fetch(baseUrl)).text();
+        const futureWinnerRsc = await (await fetch(baseUrl, { headers: { RSC: '1' } })).text();
+        assert.doesNotMatch(futureWinnerHtml, /href="\/winner"/);
+        assert.doesNotMatch(futureWinnerRsc, /href="\\?\/winner|href="\/winner/);
+      } finally {
+        await pool.query(
+          `UPDATE events SET settings = jsonb_set(settings, '{visibility,public}', 'true'::jsonb)
+           WHERE id = ANY($1::bigint[])`,
+          [hidden.rows.map((row) => row.eventId)],
+        );
+        await pool.query("UPDATE events SET status = 'draft' WHERE slug = 'sentetik-ileri-tarihli-sonuc'");
+      }
     }
 
     const archiveResponse = await fetch(`${baseUrl}/archive`);
@@ -298,7 +326,7 @@ test('visitor routes show published events and keep drafts and archives in their
     const unavailableDbUrl = `http://127.0.0.1:${unavailableDbPort}`;
     const unavailableDbServer = spawn(process.execPath, [nextExecutable, 'start', '--hostname', '127.0.0.1', '--port', String(unavailableDbPort)], {
       cwd: rootDirectory,
-      env: { ...process.env, DATABASE_URL: 'postgresql://furkan@127.0.0.1:1/unavailable', NEXT_TELEMETRY_DISABLED: '1' },
+      env: { ...process.env, DATABASE_URL: 'postgresql://synthetic@127.0.0.1:1/unavailable', NEXT_TELEMETRY_DISABLED: '1' },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let unavailableDbLogs = '';

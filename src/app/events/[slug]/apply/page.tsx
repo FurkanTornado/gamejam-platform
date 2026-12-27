@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -16,6 +17,7 @@ import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { SignOutButton } from '@/app/components/sign-out-button';
 import { SiteFooter } from '@/app/components/site-footer';
 import { SiteHeader } from '@/app/components/site-header';
+import { ApplyLoading } from '@/app/events/[slug]/apply/apply-loading';
 import styles from '@/app/components/applicant.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +27,18 @@ type PageProps = {
   searchParams: Promise<{ verifyToken?: string }>;
 };
 
-export default async function EventApplyPage({ params, searchParams }: PageProps) {
+export default function EventApplyPage(props: PageProps) {
+  return (
+    <>
+      <SiteHeader />
+      <Suspense fallback={<ApplyLoading />}>
+        <ApplyContent {...props} />
+      </Suspense>
+    </>
+  );
+}
+
+async function ApplyContent({ params, searchParams }: PageProps) {
   const { slug } = await params;
   const resolvedSearch = await searchParams;
 
@@ -69,7 +82,6 @@ export default async function EventApplyPage({ params, searchParams }: PageProps
 
   return (
     <>
-      <SiteHeader />
       <main
         id="icerik"
         tabIndex={-1}

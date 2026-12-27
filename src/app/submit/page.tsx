@@ -21,7 +21,7 @@ export default async function SubmitPage() {
               Oyununuzu yarışmaya eklemek için hesabınıza giriş yapın. Katılımcı hesabı,
               yarışma sürerken takım çalışma alanına yönlendirilir.
             </p>
-            <OrganizerSignInForm />
+            <OrganizerSignInForm mode="general" returnTo="/submit" />
           </section>
         </main>
       </>

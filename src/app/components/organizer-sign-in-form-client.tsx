@@ -22,6 +22,7 @@ type ApplicantSignInSection =
 
 export type OrganizerSignInFormClientProps = (
   | { mode?: 'organizer' }
+  | { mode: 'general'; returnTo: '/sign-in' | '/submit' }
   | { mode: 'applicant'; eventSlug: string; section?: ApplicantSignInSection }
 ) & {
   demoAccounts: PublicDemoAccount[];
@@ -43,7 +44,9 @@ export function OrganizerSignInFormClient(props: OrganizerSignInFormClientProps)
   const mode = props.mode ?? 'organizer';
   const returnTo = props.mode === 'applicant'
     ? getSignInReturnTo('applicant', props.eventSlug, props.section ?? 'apply')
-    : getSignInReturnTo('organizer');
+    : props.mode === 'general'
+      ? props.returnTo
+      : getSignInReturnTo('organizer');
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -193,7 +196,7 @@ export function OrganizerSignInFormClient(props: OrganizerSignInFormClientProps)
           </p>
         )}
         <button className={`hero-cta ${styles.btnPrimary} ${styles.signInSubmit}`} type="submit" disabled={isBusy}>
-          {busy ? 'Giriş yapılıyor…' : mode === 'applicant' ? 'Başvuru sahibi olarak giriş yap' : 'Organizatör olarak giriş yap'}
+          {busy ? 'Giriş yapılıyor…' : mode === 'applicant' ? 'Başvuru sahibi olarak giriş yap' : mode === 'general' ? 'Giriş yap' : 'Organizatör olarak giriş yap'}
         </button>
       </form>
     </>

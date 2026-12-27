@@ -21,7 +21,7 @@ export default async function SignInPage() {
             <p className="eyebrow">Hesap</p>
             <h1>Giriş yap</h1>
             <p>Hesabına açık alanları görmek ve etkinliklerine geçmek için giriş yap.</p>
-            <OrganizerSignInForm />
+            <OrganizerSignInForm mode="general" returnTo="/sign-in" />
           </section>
         </main>
       </>

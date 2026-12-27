@@ -17,6 +17,7 @@ export type ApplicantSignInSection =
 
 type OrganizerSignInFormProps =
   | { mode?: 'organizer' }
+  | { mode: 'general'; returnTo: '/sign-in' | '/submit' }
   | { mode: 'applicant'; eventSlug: string; section?: ApplicantSignInSection };
 
 export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
