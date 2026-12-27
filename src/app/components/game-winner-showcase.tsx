@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { PublishedWinnerInfo } from '@/lib/jury/jury-service';
+import { PREFS_CHANGE_EVENT, resolveMotionMode } from '@/app/components/theme-preferences';
 import styles from './game-winner-showcase.module.css';
 
 function safeHttpsUrl(value: unknown): string | null {
@@ -31,12 +32,29 @@ export function GameWinnerShowcase({
   winner: PublishedWinnerInfo;
 }) {
   const [paused, setPaused] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [scoresActive, setScoresActive] = useState(false);
   const scoresRef = useRef<HTMLElement | null>(null);
+  const motionPaused = paused || reducedMotion;
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setPaused(true);
+    const syncMotionPreference = () => {
+      const reduced = resolveMotionMode() === 'reduced';
+      setReducedMotion(reduced);
+      if (reduced) setScoresActive(true);
+    };
+    syncMotionPreference();
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    window.addEventListener(PREFS_CHANGE_EVENT, syncMotionPreference);
+    media.addEventListener('change', syncMotionPreference);
+    return () => {
+      window.removeEventListener(PREFS_CHANGE_EVENT, syncMotionPreference);
+      media.removeEventListener('change', syncMotionPreference);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || paused) {
       setScoresActive(true);
       return;
     }
@@ -56,7 +74,7 @@ export function GameWinnerShowcase({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, []);
+  }, [paused, reducedMotion]);
 
   const coverSrc =
     game.hasCover && game.slug && game.versionNumber
@@ -74,17 +92,26 @@ export function GameWinnerShowcase({
   const downloadUrl = safeHttpsUrl(game.downloadUrl);
 
   return (
-    <article className={`${styles.showcase} ${paused ? styles.paused : ''}`}>
-      {!paused && (
+    <article className={`${styles.showcase} ${motionPaused ? styles.paused : ''}`}>
+      {!motionPaused && (
         <div className={styles.burst} aria-hidden="true">
-          {Array.from({ length: 14 }, (_, index) => (
+          {Array.from({ length: 72 }, (_, index) => (
             <span
               key={index}
               className={styles.confetti}
               style={{
-                left: `${6 + ((index * 6.8) % 88)}%`,
-                animationDelay: `${(index % 5) * 90}ms`,
-              }}
+                top: `${18 + (index % 7) * 12}px`,
+                width: `${7 + (index % 4) * 2}px`,
+                height: `${12 + (index % 5) * 3}px`,
+                animationDelay: `${(index % 12) * 24}ms`,
+                animationDuration: `${1450 + (index % 8) * 130}ms`,
+                '--confetti-drift': `${(((index * 47) % 101) - 50) * 0.72}vw`,
+                '--confetti-drift-end': `${(((index * 47) % 101) - 50) * 1.22}vw`,
+                '--confetti-mid-fall': `${(230 + (index % 9) * 36) * 0.7}px`,
+                '--confetti-fall': `${230 + (index % 9) * 36}px`,
+                '--confetti-mid-rotation': `${(index % 2 ? 1 : -1) * (190 + (index % 7) * 95) * 0.7}deg`,
+                '--confetti-rotation': `${(index % 2 ? 1 : -1) * (190 + (index % 7) * 95)}deg`,
+              } as React.CSSProperties}
             />
           ))}
         </div>
@@ -97,10 +124,11 @@ export function GameWinnerShowcase({
         <button
           type="button"
           className={styles.motionBtn}
-          aria-pressed={paused}
+          aria-pressed={motionPaused}
+          disabled={reducedMotion}
           onClick={() => setPaused((prev) => !prev)}
         >
-          {paused ? 'Hareketi aç' : 'Hareketi durdur'}
+          {reducedMotion ? 'Hareket azaltıldı' : paused ? 'Hareketi aç' : 'Hareketi durdur'}
         </button>
       </div>
 
@@ -183,7 +211,7 @@ export function GameWinnerShowcase({
                     style={
                       {
                         '--bar-final': String(ratio),
-                        '--bar-progress': paused || scoresActive ? String(ratio) : '0',
+                        '--bar-progress': motionPaused || scoresActive ? String(ratio) : '0',
                       } as React.CSSProperties
                     }
                   />

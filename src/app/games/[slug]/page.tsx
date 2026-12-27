@@ -16,7 +16,7 @@ export default async function GamePage({ params }: { params: Promise<{ slug: str
   if (!game) notFound();
   return (
     <>
-      <SiteHeader />
+      <SiteHeader winnerPage={Boolean(winner)} />
       <main id="icerik" tabIndex={-1}>
         {winner ? <GameWinnerShowcase game={game} winner={winner} /> : <GamePublicView game={game} />}
       </main>

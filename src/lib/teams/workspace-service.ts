@@ -171,6 +171,35 @@ export async function getTeamWorkspace(
   }
 }
 
+export async function listCurrentParticipantTeamEvents(
+  principal: AuthenticatedPrincipal,
+): Promise<Array<{ slug: string; name: string }>> {
+  try {
+    const result = await getDatabasePool().query<{ slug: string; name: string }>(
+      `SELECT DISTINCT e.slug, e.name
+       FROM event_memberships em
+       JOIN events e ON e.id = em.event_id
+       JOIN event_jam_settings jam ON jam.event_id = em.event_id
+       JOIN event_team_memberships tm
+         ON tm.event_id = em.event_id AND tm.user_id = em.user_id AND tm.active
+       JOIN event_teams team
+         ON team.event_id = tm.event_id AND team.id = tm.team_id AND team.active
+       WHERE em.user_id = $1
+         AND em.role_code = 'participant'
+         AND em.status = 'active'
+         AND e.status = 'published'
+         AND jam.starts_at IS NOT NULL
+         AND jam.starts_at <= clock_timestamp()
+         AND (jam.ends_at IS NULL OR jam.ends_at > clock_timestamp())
+       ORDER BY e.name, e.slug`,
+      [principal.userId],
+    );
+    return result.rows;
+  } catch (error) {
+    throw toAppError(error, 'EVENTS_UNAVAILABLE', 'Süren yarışma alanları yüklenemedi.');
+  }
+}
+
 export async function updateTeamProfile(
   principal: AuthenticatedPrincipal,
   slug: string,

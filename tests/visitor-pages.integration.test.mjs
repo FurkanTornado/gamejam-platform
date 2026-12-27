@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { config } from 'dotenv';
+import { Pool } from 'pg';
 
 config({ path: '.env.local' });
 
@@ -37,6 +38,12 @@ function contrastRatio(fg, bg) {
 function readCssVar(html, varName) {
   const match = html.match(new RegExp(`${varName}:\\s*(#[0-9a-fA-F]{6})`));
   return match ? match[1] : null;
+}
+
+function cookieFrom(response) {
+  return (response.headers.getSetCookie?.() ?? [])
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ');
 }
 
 async function reservePort() {
@@ -74,6 +81,7 @@ test('visitor routes show published events and keep drafts and archives in their
     env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   let logs = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { logs = `${logs}${chunk}`.slice(-5000); });
@@ -94,11 +102,142 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(visitorPage, /gj-color-mode/);
     assert.match(visitorPage, /prefers-color-scheme: dark/);
     assert.match(visitorPage, /href="#icerik"/);
+    assert.match(visitorPage, /aria-label="Ana gezinme"/);
+    assert.match(visitorPage, /href="\/winner"[^>]*>Kazanan</);
+    assert.match(visitorPage, /href="\/submit"[^>]*>Oyun Ekle</);
+    assert.match(visitorPage, /href="\/sign-in"[^>]*>Giriş</);
     assert.doesNotMatch(visitorPage, /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com/i);
     assert.match(visitorPage, new RegExp(publishedName));
     assert.match(visitorPage, new RegExp(`href="/events/${publishedSlug}"`));
     assert.doesNotMatch(visitorPage, new RegExp(draftName));
     assert.doesNotMatch(visitorPage, new RegExp(archivedName));
+
+    const latestPublicResult = await pool.query(
+      `SELECT e.slug AS "eventSlug", s.results
+       FROM event_result_snapshots s JOIN events e ON e.id = s.event_id
+       WHERE e.status IN ('published', 'archived')
+         AND COALESCE(e.settings #>> '{visibility,public}', 'false') = 'true'
+         AND s.status = 'published' AND s.publish_at <= clock_timestamp()
+       ORDER BY s.publish_at DESC, s.snapshot_number DESC, e.id DESC LIMIT 1`,
+    );
+    const currentFirstPlace = latestPublicResult.rows[0]?.results.filter((game) => game.rank === 1) ?? [];
+    assert.ok(currentFirstPlace.length > 0, 'a synthetic public published winner is available');
+    const currentEventSlug = latestPublicResult.rows[0].eventSlug;
+    let expectedWinnerTarget;
+    if (currentFirstPlace.length > 1 || currentFirstPlace.some((game) => game.tied)) {
+      expectedWinnerTarget = `/events/${currentEventSlug}/results`;
+    } else {
+      const gameVisibility = await pool.query(
+        `SELECT EXISTS (SELECT 1 FROM event_games WHERE slug = $1 AND published_version_id IS NOT NULL) AS visible`,
+        [currentFirstPlace[0].slug],
+      );
+      expectedWinnerTarget = gameVisibility.rows[0]?.visible
+        ? `/games/${currentFirstPlace[0].slug}`
+        : `/events/${currentEventSlug}/results`;
+    }
+    const winnerResponse = await fetch(`${baseUrl}/winner`, { redirect: 'manual' });
+    assert.equal(winnerResponse.status, 307);
+    assert.equal(winnerResponse.headers.get('location'), expectedWinnerTarget);
+    const winnerGameResponse = await fetch(`${baseUrl}/games/demo-yildiz-patikasi`);
+    const winnerGame = await winnerGameResponse.text();
+    assert.equal(winnerGameResponse.status, 200);
+    assert.match(winnerGame, /Dönemin Birincisi/);
+    assert.match(winnerGame, /Hareketi durdur/);
+    assert.match(winnerGame, /aria-current="page"[^>]*href="\/winner"/);
+    assert.ok((winnerGame.match(/class="[^"]*confetti/g) ?? []).length >= 70);
+    const secondDemoResponse = await fetch(`${baseUrl}/games/demo-kiyidaki-fener`);
+    const secondDemo = await secondDemoResponse.text();
+    assert.equal(secondDemoResponse.status, 200);
+    assert.doesNotMatch(secondDemo, /Dönemin Birincisi|class="[^"]*confetti/);
+
+    const submitVisitor = await fetch(`${baseUrl}/submit`);
+    const submitVisitorPage = await submitVisitor.text();
+    assert.equal(submitVisitor.status, 200);
+    assert.match(submitVisitorPage, /Oyun ekle/);
+    assert.match(submitVisitorPage, /name="email"/);
+    const signInVisitor = await fetch(`${baseUrl}/sign-in`);
+    const signInVisitorPage = await signInVisitor.text();
+    assert.equal(signInVisitor.status, 200);
+    assert.match(signInVisitorPage, /name="email"/);
+
+    const demoPassword = process.env.DEMO_ACCOUNT_PASSWORD || 'SyntheticDemo!2026Pass';
+    async function signInDemo(email, ip) {
+      const response = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: {
+          origin: baseUrl,
+          'content-type': 'application/json',
+          'x-forwarded-for': ip,
+        },
+        body: JSON.stringify({ email, password: demoPassword }),
+      });
+      assert.equal(response.status, 200, `demo sign-in failed for ${email}: ${await response.clone().text()}`);
+      return cookieFrom(response);
+    }
+
+    const participantCookie = await signInDemo('demo-participant@gamejam.invalid', '198.51.100.31');
+    const participantAccountResponse = await fetch(`${baseUrl}/sign-in`, { headers: { cookie: participantCookie } });
+    const participantAccount = await participantAccountResponse.text();
+    assert.equal(participantAccountResponse.status, 200);
+    assert.match(participantAccount, /Hesabım/);
+    assert.match(participantAccount, /href="\/events\/demo-yarismasi-suruyor\/team"/);
+    const participantSubmit = await fetch(`${baseUrl}/submit`, { headers: { cookie: participantCookie }, redirect: 'manual' });
+    assert.equal(participantSubmit.status, 307);
+    assert.equal(participantSubmit.headers.get('location'), '/events/demo-yarismasi-suruyor/team');
+
+    const organizerCookie = await signInDemo('demo-organizer@gamejam.invalid', '198.51.100.32');
+    const organizerAccountResponse = await fetch(`${baseUrl}/sign-in`, { headers: { cookie: organizerCookie } });
+    const organizerAccount = await organizerAccountResponse.text();
+    assert.equal(organizerAccountResponse.status, 200);
+    assert.match(organizerAccount, /Etkinlik yönetimi/);
+    const organizerSubmit = await fetch(`${baseUrl}/submit`, { headers: { cookie: organizerCookie } });
+    const organizerSubmitPage = await organizerSubmit.text();
+    assert.equal(organizerSubmit.status, 200);
+    assert.match(organizerSubmitPage, /takım üyeliğin görünmüyor/);
+
+    {
+      const published = await pool.query(
+        `UPDATE event_result_snapshots s SET status = 'superseded'
+         FROM events e
+         WHERE e.id = s.event_id AND e.settings #>> '{visibility,public}' = 'true'
+           AND s.status = 'published' AND s.publish_at <= clock_timestamp()
+         RETURNING e.id::text AS "eventId", e.slug`,
+      );
+      assert.ok(published.rowCount > 0, 'synthetic visible result was superseded for the no-result checks');
+
+      const unavailableWinner = await fetch(`${baseUrl}/winner`);
+      const unavailableWinnerPage = await unavailableWinner.text();
+      assert.equal(unavailableWinner.status, 404);
+      assert.doesNotMatch(unavailableWinnerPage, /Kazanan/);
+      const noWinnerHtml = await (await fetch(baseUrl)).text();
+      const noWinnerRscResponse = await fetch(baseUrl, { headers: { RSC: '1' } });
+      const noWinnerRsc = await noWinnerRscResponse.text();
+      assert.equal(noWinnerRscResponse.status, 200);
+      assert.doesNotMatch(noWinnerHtml, /href="\/winner"/);
+      assert.doesNotMatch(noWinnerRsc, /href="\\?\/winner|href="\/winner/);
+
+      const archiveEvent = published.rows.find((row) => row.slug === 'demo-game-jam-arsiv');
+      assert.ok(archiveEvent, 'archived synthetic demo event is available for scheduled-result check');
+      await pool.query(
+        `INSERT INTO event_result_snapshots (
+           event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+           rubric_snapshot, finalized_by, publish_at, published_by, published_at
+         ) SELECT
+           $1::bigint, 2, 'published', previous.results, previous.awards,
+           previous.peoples_choice_summary, previous.rubric_snapshot,
+           'demo-account-organizer', clock_timestamp() + interval '1 day',
+           'demo-account-organizer', clock_timestamp()
+         FROM event_result_snapshots previous
+         WHERE previous.event_id = $1::bigint AND previous.snapshot_number = 1`,
+        [archiveEvent.eventId],
+      );
+      const futureWinner = await fetch(`${baseUrl}/winner`);
+      assert.equal(futureWinner.status, 404);
+      const futureWinnerHtml = await (await fetch(baseUrl)).text();
+      const futureWinnerRsc = await (await fetch(baseUrl, { headers: { RSC: '1' } })).text();
+      assert.doesNotMatch(futureWinnerHtml, /href="\/winner"/);
+      assert.doesNotMatch(futureWinnerRsc, /href="\\?\/winner|href="\/winner/);
+    }
 
     const archiveResponse = await fetch(`${baseUrl}/archive`);
     const archivePage = await archiveResponse.text();
@@ -155,6 +294,32 @@ test('visitor routes show published events and keep drafts and archives in their
     const unavailableApplicantRoute = await fetch(`${baseUrl}/events/bulunmayan-etkinlik/apply`);
     assert.equal(unavailableApplicantRoute.status, 404, 'participant loading UI must preserve a missing event 404');
 
+    const unavailableDbPort = await reservePort();
+    const unavailableDbUrl = `http://127.0.0.1:${unavailableDbPort}`;
+    const unavailableDbServer = spawn(process.execPath, [nextExecutable, 'start', '--hostname', '127.0.0.1', '--port', String(unavailableDbPort)], {
+      cwd: rootDirectory,
+      env: { ...process.env, DATABASE_URL: 'postgresql://furkan@127.0.0.1:1/unavailable', NEXT_TELEMETRY_DISABLED: '1' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let unavailableDbLogs = '';
+    unavailableDbServer.stderr.setEncoding('utf8');
+    unavailableDbServer.stderr.on('data', (chunk) => { unavailableDbLogs = `${unavailableDbLogs}${chunk}`.slice(-3000); });
+    try {
+      await waitForServer(unavailableDbServer, `${unavailableDbUrl}/sign-in`, () => unavailableDbLogs);
+      const fallbackResponse = await fetch(`${unavailableDbUrl}/sign-in`);
+      const fallbackPage = await fallbackResponse.text();
+      assert.equal(fallbackResponse.status, 200, 'public sign-in page survives a short database outage');
+      assert.match(fallbackPage, /Ana gezinme/);
+      assert.match(fallbackPage, /name="email"/);
+      assert.doesNotMatch(fallbackPage, /href="\/winner"/);
+    } finally {
+      unavailableDbServer.kill('SIGTERM');
+      await Promise.race([
+        new Promise((resolve) => unavailableDbServer.once('exit', resolve)),
+        delay(5000).then(() => unavailableDbServer.kill('SIGKILL')),
+      ]);
+    }
+
     const isolatedGameResponse = await fetch(`${baseUrl}/api/game-content/not-a-version/public/index.html`);
     const isolatedGamePolicy = isolatedGameResponse.headers.get('content-security-policy') ?? '';
     assert.match(isolatedGamePolicy, /^sandbox allow-scripts allow-pointer-lock;/);
@@ -165,6 +330,7 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(countdownSource, /T00:00:00\+03:00/);
     assert.doesNotMatch(countdownSource, /T00:00:00Z/);
   } finally {
+    await pool.end();
     child.kill('SIGTERM');
     await Promise.race([
       new Promise((resolve) => child.once('exit', resolve)),
