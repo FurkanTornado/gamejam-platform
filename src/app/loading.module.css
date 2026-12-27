@@ -1,27 +1,52 @@
 .page {
-  width: min(100% - 2rem, 72rem);
+  width: 100%;
+  max-width: var(--container-max);
   min-height: 52vh;
-  margin: 2rem auto;
-  padding: clamp(1.25rem, 4vw, 3rem);
-  border: 1px solid var(--line, #d8deeb);
-  border-radius: 1.25rem;
-  background: var(--surface, #fff);
+  margin: 0 auto;
+  padding: var(--space-7) var(--gutter);
+  color: var(--text-primary);
 }
 
 .eyebrow {
-  color: var(--muted, #58647a);
-  font-size: 0.85rem;
+  margin: 0 0 var(--space-3);
+  color: var(--accent-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
   font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.page h1 {
+  margin: 0 0 var(--space-3);
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.page p:not(.eyebrow) {
+  margin: 0;
+  max-width: 60ch;
+  color: var(--text-muted);
+  font-size: var(--text-base);
+  line-height: 1.6;
 }
 
 .bar {
   width: min(18rem, 70%);
-  height: 0.7rem;
-  margin-top: 1.5rem;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #dbe3f0 25%, #f1f4f9 50%, #dbe3f0 75%);
+  height: 0.5rem;
+  margin-top: var(--space-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    90deg,
+    var(--surface-band) 20%,
+    var(--surface-card) 50%,
+    var(--surface-band) 80%
+  );
   background-size: 200% 100%;
-  animation: loading 1.5s ease-in-out infinite;
+  animation: loading 1.6s ease-in-out infinite;
 }
 
 @keyframes loading {

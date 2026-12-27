@@ -6,7 +6,19 @@ import type { PublicDemoAccount } from '@/lib/auth/demo-accounts';
 import { getSignInReturnTo } from '@/lib/auth/sign-in-destination.mjs';
 import styles from '@/app/components/organizer-screens.module.css';
 
-type ApplicantSignInSection = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support' | 'announcements' | 'social';
+type ApplicantSignInSection =
+  | 'apply'
+  | 'participation'
+  | 'training'
+  | 'payouts'
+  | 'team'
+  | 'support'
+  | 'announcements'
+  | 'social'
+  | 'jury'
+  | 'vote'
+  | 'results'
+  | 'certificates';
 
 export type OrganizerSignInFormClientProps = (
   | { mode?: 'organizer' }

@@ -1,7 +1,19 @@
 import { listPublicDemoAccounts } from '@/lib/auth/demo-accounts';
 import { OrganizerSignInFormClient } from '@/app/components/organizer-sign-in-form-client';
 
-type ApplicantSignInSection = 'apply' | 'participation' | 'training' | 'payouts' | 'team' | 'support' | 'announcements' | 'social';
+export type ApplicantSignInSection =
+  | 'apply'
+  | 'participation'
+  | 'training'
+  | 'payouts'
+  | 'team'
+  | 'support'
+  | 'announcements'
+  | 'social'
+  | 'jury'
+  | 'vote'
+  | 'results'
+  | 'certificates';
 
 type OrganizerSignInFormProps =
   | { mode?: 'organizer' }

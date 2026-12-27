@@ -149,6 +149,22 @@ function escapeRegExp(value) {
 }
 
 test('demo sign-in stays disabled by default and hides picker UI', async (t) => {
+  const previousPassword = process.env.DEMO_ACCOUNT_PASSWORD;
+  process.env.DEMO_ACCOUNT_PASSWORD = demoPassword;
+
+  const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+  const client = await pool.connect();
+  try {
+    await seedDemoData(client);
+  } finally {
+    client.release();
+  }
+  t.after(async () => {
+    if (previousPassword === undefined) delete process.env.DEMO_ACCOUNT_PASSWORD;
+    else process.env.DEMO_ACCOUNT_PASSWORD = previousPassword;
+    await pool.end();
+  });
+
   const server = await startServer({
     DEMO_LOGIN_ENABLED: '',
     DEMO_ACCOUNT_PASSWORD: demoPassword,
