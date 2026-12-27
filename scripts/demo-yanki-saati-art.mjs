@@ -30,7 +30,7 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-function hex(color, alpha = 1) {
+export function hex(color, alpha = 1) {
   const clean = color.replace('#', '');
   return [
     parseInt(clean.slice(0, 2), 16),
@@ -40,11 +40,11 @@ function hex(color, alpha = 1) {
   ];
 }
 
-function clamp(v, lo, hi) {
+export function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-class Surface {
+export class Surface {
   constructor(width, height) {
     this.w = width;
     this.h = height;
