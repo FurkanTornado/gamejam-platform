@@ -44,8 +44,8 @@
 @media (max-width: 560px) {
   .filters {
     flex-wrap: nowrap;
-    margin-inline: -20px;
-    padding: 3px 20px;
+    margin-inline: -16px;
+    padding: 3px 16px;
     overflow-x: auto;
     scrollbar-width: none;
   }
