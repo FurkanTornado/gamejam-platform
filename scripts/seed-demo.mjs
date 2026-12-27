@@ -7,6 +7,8 @@ import path, { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import { hashPassword } from 'better-auth/crypto';
+import { makeYankiSaatiCover, makeYankiSaatiScreenshot } from './demo-yanki-saati-art.mjs';
+import { buildYankiSaatiHtml5Entries } from './demo-yanki-saati-game.mjs';
 
 config({ path: '.env.local', override: false, quiet: true });
 
@@ -228,7 +230,7 @@ const DEMO_APPLICANT_FIXTURES = [
 ];
 
 const DEMO_ARCHIVE_TEAMS = [
-  { key: 'kuzey', name: 'Kuzey Atölyesi', description: 'Demo etkinlik için kurgusal geliştirme takımı.', emblemShape: 'hexagon', emblemColor: '#4f46e5' },
+  { key: 'atolye', name: 'Atölye Kırkiki', description: 'Yankı Saati için kurgusal demo geliştirme takımı.', emblemShape: 'hexagon', emblemColor: '#d97706' },
   { key: 'fener', name: 'Fener Stüdyo', description: 'Demo etkinlik için kurgusal tasarım ve ses takımı.', emblemShape: 'diamond', emblemColor: '#0f766e' },
   { key: 'marti', name: 'Martı Stüdyo', description: 'Demo etkinlik için kurgusal bulmaca ve anlatı takımı.', emblemShape: 'star', emblemColor: '#b45309' },
 ];
@@ -242,7 +244,7 @@ const DEMO_ARCHIVE_MEMBERSHIPS = [
   { userId: DEMO_ORGANIZER_ID, role: 'organizer' },
   { userId: DEMO_INSTRUCTOR_ID, role: 'instructor' },
   { userId: DEMO_JURY_ID, role: 'jury' },
-  { userId: DEMO_PARTICIPANT_ID, role: 'participant', teamKey: 'kuzey', roleType: 'programmer' },
+  { userId: DEMO_PARTICIPANT_ID, role: 'participant', teamKey: 'atolye', roleType: 'programmer' },
   { userId: DEMO_PARTICIPANT_2_ID, role: 'participant', teamKey: 'fener', roleType: 'designer' },
   { userId: DEMO_PARTICIPANT_3_ID, role: 'participant', teamKey: 'marti', roleType: 'other' },
 ];
@@ -531,7 +533,36 @@ requestAnimationFrame(step);`;
 }
 
 function demoManifest() {
-  return [
+  const games = [
+    {
+      slug: 'demo-yanki-saati',
+      title: 'Yankı Saati',
+      shortDescription: 'Üç saniye önceki adımlarının yankısıyla dev saat kulesindeki dişlileri senkronize et.',
+      description: 'Yankı Saati, sessiz bir saat kulesinde kendi geçmiş adımlarınla iş birliği yaptığın tek odalı bir bulmaca oyunu. Her hareketin üç saniye gecikmeyle altın bir ışık yankısına dönüşür. Yankının ağırlık plakasına basıp karşı ağırlıklı tunç kapıyı açmasını sağlarken sen kapıdan geçer ve kule saatini 12:00\'ye senkronize edersin. HTML5 Canvas ile hazırlanan bu kısa demo tarayıcıda doğrudan oynanır.',
+      genre: 'Bulmaca',
+      engine: 'HTML5 Canvas',
+      technologies: ['HTML5', 'CSS', 'JavaScript', 'Canvas'],
+      instructions: 'WASD veya ok tuşları ile hareket et (W / ↑ zıpla). Boşluk tuşu ile sabit yankı bırak, R ile odayı yeniden başlat. Telefonda ekranın alt köşelerindeki dokunmatik düğmeleri kullan.',
+      members: [
+        { userId: 'demo-yanki-member-1', name: 'Defne Karahan', roleType: 'designer' },
+        { userId: 'demo-yanki-member-2', name: 'Mert Aksoy', roleType: 'programmer' },
+        { userId: 'demo-yanki-member-3', name: 'Selin Demirtaş', roleType: 'designer' },
+        { userId: 'demo-yanki-member-4', name: 'Kerem Yılmazer', roleType: 'other' },
+      ],
+      memberTasks: [
+        { userId: 'demo-yanki-member-1', task: 'Oyun Tasarımı & Seviye' },
+        { userId: 'demo-yanki-member-2', task: 'Programlama (HTML5 Canvas)' },
+        { userId: 'demo-yanki-member-3', task: '2B Sanat & Animasyon' },
+        { userId: 'demo-yanki-member-4', task: 'Ses Tasarımı' },
+      ],
+      html5: buildYankiSaatiHtml5Entries(),
+      coverBytes: makeYankiSaatiCover(),
+      screenshots: [
+        makeYankiSaatiScreenshot(1),
+        makeYankiSaatiScreenshot(2),
+        makeYankiSaatiScreenshot(3),
+      ],
+    },
     {
       slug: 'demo-yildiz-patikasi',
       title: 'Yıldız Patikası',
@@ -601,7 +632,11 @@ function demoManifest() {
       cover: [[54, 66, 112], [114, 157, 187]],
       screenshot: false,
     },
-  ].map((game) => ({ ...game, coverBytes: game.cover ? makeCover(game.cover[0], game.cover[1]) : null }));
+  ];
+  return games.map((game) => ({
+    ...game,
+    coverBytes: game.coverBytes ?? (game.cover ? makeCover(game.cover[0], game.cover[1]) : null),
+  }));
 }
 
 function resolveSafeStorageRoot(envName, fallbackPath) {
@@ -671,7 +706,13 @@ function demoFiles(game) {
     });
   }
   if (game.coverBytes) files.push({ kind: 'cover', name: `${game.slug}-kapak.png`, bytes: game.coverBytes });
-  if (game.screenshot) files.push({ kind: 'screenshot', name: `${game.slug}-ekran.png`, bytes: makeCover([230, 190, 112], [44, 59, 92]) });
+  if (Array.isArray(game.screenshots) && game.screenshots.length > 0) {
+    game.screenshots.forEach((bytes, index) => {
+      files.push({ kind: 'screenshot', name: `${game.slug}-ekran-${index + 1}.png`, bytes });
+    });
+  } else if (game.screenshot) {
+    files.push({ kind: 'screenshot', name: `${game.slug}-ekran.png`, bytes: makeCover([230, 190, 112], [44, 59, 92]) });
+  }
   return files;
 }
 
@@ -843,14 +884,15 @@ async function seedDemoGameWithVersion(client, { eventId, game, teamId, isDemo, 
 
   if (storedVersion.rows[0]) {
     const oldFiles = await client.query(
-      `SELECT f.file_kind AS kind, f.storage_relative_path AS path
+      `SELECT f.file_kind AS kind, f.original_name AS name, f.storage_relative_path AS path
        FROM event_game_version_files vf
        JOIN event_game_files f ON f.id = vf.file_id
        WHERE vf.version_id = $1::bigint`,
       [storedVersion.rows[0].id],
     );
+    const wantedByName = new Map(wanted.map((item) => [item.name, item]));
     for (const file of oldFiles.rows) {
-      const match = wanted.find((item) => item.kind === file.kind);
+      const match = wantedByName.get(file.name) ?? wanted.find((item) => item.kind === file.kind);
       if (match) {
         await ensureFileInRoot(gameRoot, file.path, match.bytes, /^[a-f0-9]{32}\.(?:zip|img)$/, 'demo oyun');
       }
@@ -1522,7 +1564,62 @@ async function seedActiveJamEvent(client, activeEventId, activeDates, createdFil
   }
 }
 
+async function ensureArchiveWinnerTeam(client, eventId, teamIds) {
+  const atolyeTeamId = teamIds.get('atolye');
+  if (!atolyeTeamId) {
+    throw new Error('Arşiv etkinliği için Atölye Kırkiki takımı bulunamadı.');
+  }
+  const legacyTeams = await client.query(
+    `SELECT id::text FROM event_teams
+     WHERE event_id = $1::bigint AND name = 'Kuzey Atölyesi' AND created_by = $2 AND active`,
+    [eventId, DEMO_AUTHOR_ID],
+  );
+  if (legacyTeams.rowCount === 0) return;
+
+  for (const legacy of legacyTeams.rows) {
+    const activeMembers = await client.query(
+      `SELECT id::text, user_id AS "userId", role_type AS "roleType"
+       FROM event_team_memberships
+       WHERE event_id = $1::bigint AND team_id = $2::bigint AND active`,
+      [eventId, legacy.id],
+    );
+    for (const member of activeMembers.rows) {
+      await client.query(
+        `UPDATE event_team_memberships
+         SET active = false, ended_at = clock_timestamp(), ended_by = $2,
+             end_reason = 'Demo arşiv birincilik takımı Atölye Kırkiki olarak güncellendi.'
+         WHERE id = $1::bigint`,
+        [member.id, DEMO_ORGANIZER_ID],
+      );
+      await client.query(
+        `INSERT INTO event_team_change_history (event_id, user_id, actor_user_id, from_team_id, to_team_id, reason)
+         VALUES ($1::bigint, $2, $3, $4::bigint, $5::bigint, 'Demo arşiv birincilik takımı Atölye Kırkiki olarak güncellendi.')`,
+        [eventId, member.userId, DEMO_ORGANIZER_ID, legacy.id, atolyeTeamId],
+      );
+      const alreadyInAtolye = await client.query(
+        `SELECT 1 FROM event_team_memberships WHERE event_id = $1::bigint AND user_id = $2 AND active`,
+        [eventId, member.userId],
+      );
+      if (!alreadyInAtolye.rowCount) {
+        await client.query(
+          `INSERT INTO event_team_memberships (event_id, team_id, user_id, role_type)
+           VALUES ($1::bigint, $2::bigint, $3, $4)`,
+          [eventId, atolyeTeamId, member.userId, member.roleType],
+        );
+      }
+    }
+    await client.query(
+      `UPDATE event_teams
+       SET active = false, ended_at = clock_timestamp()
+       WHERE id = $1::bigint AND active`,
+      [legacy.id],
+    );
+  }
+}
+
 async function seedArchivedOutcome(client, eventId, archiveEvent, teamIds) {
+  await ensureArchiveWinnerTeam(client, eventId, teamIds);
+
   const gamesResult = await client.query(
     `SELECT g.id::text AS "gameId", g.slug, v.id::text AS "versionId",
             v.snapshot->>'title' AS title
@@ -1530,113 +1627,150 @@ async function seedArchivedOutcome(client, eventId, archiveEvent, teamIds) {
      JOIN event_game_versions v ON v.id = g.published_version_id AND v.event_id = g.event_id
      WHERE g.event_id = $1::bigint AND g.is_demo
        AND g.slug = ANY($2::text[])`,
-    [eventId, ['demo-yildiz-patikasi', 'demo-kiyidaki-fener', 'demo-sisli-raflar']],
+    [eventId, ['demo-yanki-saati', 'demo-kiyidaki-fener', 'demo-sisli-raflar', 'demo-yildiz-patikasi']],
   );
   const bySlug = new Map(gamesResult.rows.map((row) => [row.slug, row]));
-  const first = bySlug.get('demo-yildiz-patikasi');
+  const first = bySlug.get('demo-yanki-saati');
   const second = bySlug.get('demo-kiyidaki-fener');
   const third = bySlug.get('demo-sisli-raflar');
-  if (!first || !second || !third) {
-    throw new Error('Arşiv etkinliği için beklenen 3 yayımlanmış demo oyunu bulunamadı.');
+  const fourth = bySlug.get('demo-yildiz-patikasi');
+  if (!first || !second || !third || !fourth) {
+    throw new Error('Arşiv etkinliği için beklenen 4 yayımlanmış demo oyunu bulunamadı.');
   }
 
-  const kuzeyTeamId = teamIds.get('kuzey');
+  const atolyeTeamId = teamIds.get('atolye');
   const fenerTeamId = teamIds.get('fener');
   const martiTeamId = teamIds.get('marti');
 
-  const existingSnapshot = await client.query(
-    'SELECT id::text FROM event_result_snapshots WHERE event_id = $1::bigint AND snapshot_number = 1',
+  const results = [
+    {
+      gameId: first.gameId,
+      slug: first.slug,
+      title: first.title,
+      versionId: first.versionId,
+      versionNumber: 1,
+      teamId: atolyeTeamId,
+      teamName: 'Atölye Kırkiki',
+      members: [
+        { name: 'Demo Katılımcı', roleType: 'programmer' },
+        { name: 'Defne Karahan', roleType: 'designer' },
+        { name: 'Mert Aksoy', roleType: 'programmer' },
+        { name: 'Selin Demirtaş', roleType: 'designer' },
+        { name: 'Kerem Yılmazer', roleType: 'other' },
+      ],
+      score: '96.00',
+      criterionAverages: { originality: '97.00', gameplay: '95.50', presentation: '95.50' },
+      rank: 1,
+      tied: false,
+      evaluationCount: 3,
+    },
+    {
+      gameId: second.gameId,
+      slug: second.slug,
+      title: second.title,
+      versionId: second.versionId,
+      versionNumber: 1,
+      teamId: fenerTeamId,
+      teamName: 'Fener Stüdyo',
+      members: [{ name: 'Demo Katılımcı 2', roleType: 'designer' }],
+      score: '88.50',
+      criterionAverages: { originality: '90.00', gameplay: '87.50', presentation: '88.00' },
+      rank: 2,
+      tied: false,
+      evaluationCount: 3,
+    },
+    {
+      gameId: third.gameId,
+      slug: third.slug,
+      title: third.title,
+      versionId: third.versionId,
+      versionNumber: 1,
+      teamId: martiTeamId,
+      teamName: 'Martı Stüdyo',
+      members: [{ name: 'Demo Katılımcı 3', roleType: 'other' }],
+      score: '82.00',
+      criterionAverages: { originality: '84.00', gameplay: '81.00', presentation: '81.00' },
+      rank: 3,
+      tied: false,
+      evaluationCount: 3,
+    },
+    {
+      gameId: fourth.gameId,
+      slug: fourth.slug,
+      title: fourth.title,
+      versionId: fourth.versionId,
+      versionNumber: 1,
+      teamId: null,
+      teamName: 'Bağımsız Demo',
+      members: [
+        { name: 'Deniz Kaya', roleType: 'programmer' },
+        { name: 'Ece Yalın', roleType: 'designer' },
+      ],
+      score: '76.00',
+      criterionAverages: { originality: '78.00', gameplay: '76.00', presentation: '73.50' },
+      rank: 4,
+      tied: false,
+      evaluationCount: 3,
+    },
+  ];
+  const awards = [
+    {
+      categoryKey: 'rank-1',
+      categoryLabel: 'Birincilik',
+      kind: 'rank',
+      gameId: first.gameId,
+      gameSlug: first.slug,
+      gameTitle: first.title,
+      teamName: 'Atölye Kırkiki',
+      reason: 'Üç saniye gecikmeli yankı kopyalarını sade bir tek odalı bulmaca ritmiyle birleştiren kurgusal demo birincisi.',
+      rank: 1,
+    },
+    {
+      categoryKey: 'rank-2',
+      categoryLabel: 'İkincilik',
+      kind: 'rank',
+      gameId: second.gameId,
+      gameSlug: second.slug,
+      gameTitle: second.title,
+      teamName: 'Fener Stüdyo',
+      reason: 'Kurgusal demo sonucu.',
+      rank: 2,
+    },
+    {
+      categoryKey: 'peoples-choice',
+      categoryLabel: 'Halkın Favorisi',
+      kind: 'peoples_choice',
+      gameId: third.gameId,
+      gameSlug: third.slug,
+      gameTitle: third.title,
+      teamName: 'Martı Stüdyo',
+      reason: 'Kurgusal halk oylaması sonucu.',
+      rank: null,
+    },
+  ];
+  const peoplesChoiceSummary = [
+    { gameId: third.gameId, gameSlug: third.slug, gameTitle: third.title, voteCount: 18 },
+    { gameId: first.gameId, gameSlug: first.slug, gameTitle: first.title, voteCount: 14 },
+    { gameId: second.gameId, gameSlug: second.slug, gameTitle: second.title, voteCount: 9 },
+  ];
+
+  const existingSnapshots = await client.query(
+    `SELECT id::text, snapshot_number AS "snapshotNumber", status, results, awards
+     FROM event_result_snapshots
+     WHERE event_id = $1::bigint
+     ORDER BY snapshot_number DESC`,
     [eventId],
   );
-  let snapshotId = existingSnapshot.rows[0]?.id;
-  if (!snapshotId) {
-    const results = [
-      {
-        gameId: first.gameId,
-        slug: first.slug,
-        title: first.title,
-        versionId: first.versionId,
-        versionNumber: 1,
-        teamId: kuzeyTeamId,
-        teamName: 'Kuzey Atölyesi',
-        members: [{ name: 'Demo Katılımcı', roleType: 'programmer' }],
-        score: '95.00',
-        criterionAverages: { originality: '96.00', gameplay: '95.00', presentation: '93.50' },
-        rank: 1,
-        tied: false,
-        evaluationCount: 3,
-      },
-      {
-        gameId: second.gameId,
-        slug: second.slug,
-        title: second.title,
-        versionId: second.versionId,
-        versionNumber: 1,
-        teamId: fenerTeamId,
-        teamName: 'Fener Stüdyo',
-        members: [{ name: 'Demo Katılımcı 2', roleType: 'designer' }],
-        score: '88.50',
-        criterionAverages: { originality: '90.00', gameplay: '87.50', presentation: '88.00' },
-        rank: 2,
-        tied: false,
-        evaluationCount: 3,
-      },
-      {
-        gameId: third.gameId,
-        slug: third.slug,
-        title: third.title,
-        versionId: third.versionId,
-        versionNumber: 1,
-        teamId: martiTeamId,
-        teamName: 'Martı Stüdyo',
-        members: [{ name: 'Demo Katılımcı 3', roleType: 'other' }],
-        score: '82.00',
-        criterionAverages: { originality: '84.00', gameplay: '81.00', presentation: '81.00' },
-        rank: 3,
-        tied: false,
-        evaluationCount: 3,
-      },
-    ];
-    const awards = [
-      {
-        categoryKey: 'rank-1',
-        categoryLabel: 'Birincilik',
-        kind: 'rank',
-        gameId: first.gameId,
-        gameSlug: first.slug,
-        gameTitle: first.title,
-        teamName: 'Kuzey Atölyesi',
-        reason: 'Kurgusal demo sonucu.',
-        rank: 1,
-      },
-      {
-        categoryKey: 'rank-2',
-        categoryLabel: 'İkincilik',
-        kind: 'rank',
-        gameId: second.gameId,
-        gameSlug: second.slug,
-        gameTitle: second.title,
-        teamName: 'Fener Stüdyo',
-        reason: 'Kurgusal demo sonucu.',
-        rank: 2,
-      },
-      {
-        categoryKey: 'peoples-choice',
-        categoryLabel: 'Halkın Favorisi',
-        kind: 'peoples_choice',
-        gameId: third.gameId,
-        gameSlug: third.slug,
-        gameTitle: third.title,
-        teamName: 'Martı Stüdyo',
-        reason: 'Kurgusal halk oylaması sonucu.',
-        rank: null,
-      },
-    ];
-    const peoplesChoiceSummary = [
-      { gameId: third.gameId, gameSlug: third.slug, gameTitle: third.title, voteCount: 18 },
-      { gameId: first.gameId, gameSlug: first.slug, gameTitle: first.title, voteCount: 14 },
-      { gameId: second.gameId, gameSlug: second.slug, gameTitle: second.title, voteCount: 9 },
-    ];
+  const activeFinalized = existingSnapshots.rows.find((row) => row.status === 'finalized');
+  if (activeFinalized) {
+    throw new Error(
+      'Arşiv demo etkinliğinde bekleyen bir finalized sonuç kaydı var; değiştirilmedi. Önce bu kaydı sonuç ekranından yayımlayın veya iptal edin.',
+    );
+  }
+  const publishedSnapshots = existingSnapshots.rows.filter((row) => row.status === 'published');
+  let snapshotId = null;
+
+  if (publishedSnapshots.length === 0 && existingSnapshots.rowCount === 0) {
     const result = await client.query(
       `INSERT INTO event_result_snapshots (
          event_id, snapshot_number, status, results, awards, peoples_choice_summary,
@@ -1655,6 +1789,67 @@ async function seedArchivedOutcome(client, eventId, archiveEvent, teamIds) {
       ],
     );
     snapshotId = result.rows[0].id;
+  } else if (publishedSnapshots.length === 1) {
+    const current = publishedSnapshots[0];
+    const currentWinner = Array.isArray(current.results)
+      ? current.results.find((item) => item?.rank === 1)
+      : null;
+    const currentFirstAward = Array.isArray(current.awards)
+      ? current.awards.find((item) => item?.categoryKey === 'rank-1')
+      : null;
+    if (
+      currentWinner?.slug === 'demo-yanki-saati' &&
+      currentWinner?.teamName === 'Atölye Kırkiki' &&
+      currentFirstAward?.gameSlug === 'demo-yanki-saati'
+    ) {
+      snapshotId = current.id;
+    } else if (
+      currentWinner?.slug === 'demo-yildiz-patikasi' &&
+      currentFirstAward?.gameSlug === 'demo-yildiz-patikasi'
+    ) {
+      const nextNumber = Math.max(...existingSnapshots.rows.map((row) => row.snapshotNumber)) + 1;
+      const reason = 'Eski demo arşiv birincisi (Yıldız Patikası), Yankı Saati (Atölye Kırkiki) olarak güncellendi.';
+      const inserted = await client.query(
+        `INSERT INTO event_result_snapshots (
+           event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+           rubric_snapshot, finalized_by, supersedes_id, correction_reason
+         ) VALUES (
+           $1::bigint, $2, 'finalized', $3::jsonb, $4::jsonb, $5::jsonb,
+           $6::jsonb, $7, $8::bigint, $9
+         ) RETURNING id::text`,
+        [
+          eventId,
+          nextNumber,
+          JSON.stringify(results),
+          JSON.stringify(awards),
+          JSON.stringify(peoplesChoiceSummary),
+          JSON.stringify(DEMO_RUBRIC_CRITERIA),
+          DEMO_ORGANIZER_ID,
+          current.id,
+          reason,
+        ],
+      );
+      snapshotId = inserted.rows[0].id;
+      await client.query(
+        `UPDATE event_result_snapshots SET status = 'superseded' WHERE id = $1::bigint`,
+        [current.id],
+      );
+      await client.query(
+        `UPDATE event_result_snapshots
+         SET status = 'published', published_by = $2, published_at = clock_timestamp(),
+             publish_at = clock_timestamp() - interval '1 day'
+         WHERE id = $1::bigint`,
+        [snapshotId, DEMO_ORGANIZER_ID],
+      );
+    } else {
+      throw new Error(
+        `Arşiv demo etkinliğinde beklenmeyen bir yayımlanmış sonuç bulundu (birinci: "${currentWinner?.slug ?? 'bilinmiyor'}"). Hiçbir kayıt değiştirilmedi; lütfen mevcut sonucu koruyarak yeni düzeltme kaydı oluşturun.`,
+      );
+    }
+  } else {
+    throw new Error(
+      'Arşiv demo etkinliğinde birden fazla veya terminal sonuç kaydı bulundu. Hiçbir kayıt değiştirilmedi.',
+    );
   }
 
   const awardDefs = [
@@ -1705,9 +1900,38 @@ async function seedArchivedOutcome(client, eventId, archiveEvent, teamIds) {
     signerName: 'Demo Organizasyon Ekibi',
     signerTitle: 'Kurgusal Koordinatör',
   });
+
+  // Revoke any outdated valid rank-1 award certificate before issuing the updated one.
+  const existingValidAward = await client.query(
+    `SELECT id::text, game_title AS "gameTitle", result_snapshot_id::text AS "resultSnapshotId"
+     FROM event_certificates
+     WHERE event_id = $1::bigint AND user_id = $2 AND certificate_type = 'award'
+       AND award_key = 'rank-1' AND status = 'valid'
+     LIMIT 1`,
+    [eventId, DEMO_PARTICIPANT_ID],
+  );
+  if (
+    existingValidAward.rows[0] &&
+    (existingValidAward.rows[0].gameTitle !== first.title ||
+      existingValidAward.rows[0].resultSnapshotId !== snapshotId)
+  ) {
+    const revokeReason = 'Demo birincilik sonucu Yankı Saati olarak güncellendi.';
+    await client.query(
+      `UPDATE event_certificates
+       SET status = 'revoked', revoked_by = $2, revoked_at = clock_timestamp(), revoke_reason = $3
+       WHERE id = $1::bigint`,
+      [existingValidAward.rows[0].id, DEMO_ORGANIZER_ID, revokeReason],
+    );
+    await client.query(
+      `INSERT INTO event_certificate_history (event_id, certificate_id, action, actor_user_id, reason)
+       VALUES ($1::bigint, $2::bigint, 'revoked', $3, $4)`,
+      [eventId, existingValidAward.rows[0].id, DEMO_ORGANIZER_ID, revokeReason],
+    );
+  }
+
   const certificates = [
     {
-      number: `GJ-D3MP-${yearCode}-W2NN-AW22`,
+      number: `GJ-D3MP-${yearCode}-YS4T-AW22`,
       userId: DEMO_PARTICIPANT_ID,
       type: 'award',
       awardKey: 'rank-1',
@@ -1921,7 +2145,7 @@ export async function seedDemoData(client, options = {}) {
     await client.query('COMMIT');
     return {
       eventSlug: dates.archive.slug,
-      gamesCount: 4,
+      gamesCount: 5,
       teamsCount: DEMO_ARCHIVE_TEAMS.length,
       accountsCount: DEMO_ACCOUNTS.length,
       applicationsCount: DEMO_APPLICANT_FIXTURES.length,

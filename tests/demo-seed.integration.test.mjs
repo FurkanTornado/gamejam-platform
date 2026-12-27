@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
@@ -247,33 +248,97 @@ test('demo seed populates all three lifecycle events idempotently and supports e
     const draftGame = activeGames.rows.find((g) => g.pinnedVersionId === null);
     assert.ok(submittedGame && draftGame, 'active event must have one submitted/pinned game and one draft game');
 
-    // Check archive event requirements.
+    // Check archive event requirements: Yankı Saati is rank 1, Atölye Kırkiki is active winner team.
     const archiveTeams = await firstClient.query(
-      `SELECT count(*)::int AS total FROM event_teams
-       WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv') AND active`,
+      `SELECT name, active FROM event_teams
+       WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv') AND active
+       ORDER BY name`,
     );
-    assert.ok(archiveTeams.rows[0].total >= 3);
-    const archiveSnapshot = await firstClient.query(
-      `SELECT results, awards, peoples_choice_summary
+    assert.ok(archiveTeams.rows.length >= 3);
+    assert.ok(archiveTeams.rows.some((t) => t.name === 'Atölye Kırkiki'));
+    assert.ok(archiveTeams.rows.some((t) => t.name === 'Fener Stüdyo'));
+    assert.ok(archiveTeams.rows.some((t) => t.name === 'Martı Stüdyo'));
+
+    const winnerTeamMember = await firstClient.query(
+      `SELECT t.name
+       FROM event_team_memberships tm
+       JOIN event_teams t ON t.id = tm.team_id
+       WHERE tm.event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')
+         AND tm.user_id = 'demo-account-participant'
+         AND tm.active`,
+    );
+    assert.equal(winnerTeamMember.rows[0]?.name, 'Atölye Kırkiki', 'demo-participant must be in Atölye Kırkiki');
+
+    const yankiMeta = await firstClient.query(
+      `SELECT g.id::text, g.slug, g.is_demo AS "isDemo", v.id::text AS "versionId",
+              v.version_number AS "versionNumber", v.snapshot
+       FROM event_games g
+       JOIN event_game_versions v ON v.id = g.published_version_id
+       WHERE g.slug = 'demo-yanki-saati'`,
+    );
+    assert.equal(yankiMeta.rowCount, 1);
+    assert.equal(yankiMeta.rows[0].isDemo, true);
+    assert.equal(yankiMeta.rows[0].snapshot.engine, 'HTML5 Canvas');
+    assert.equal(yankiMeta.rows[0].snapshot.screenshotFileIds.length, 3);
+    assert.equal(yankiMeta.rows[0].snapshot.videoUrl, '');
+    assert.equal(yankiMeta.rows[0].snapshot.githubUrl, '');
+    assert.equal(yankiMeta.rows[0].snapshot.downloadUrl, '');
+    assert.doesNotMatch(
+      JSON.stringify(yankiMeta.rows[0].snapshot),
+      /\.invalid|Godot|Windows|sekiz oda/i,
+      'Yankı Saati metadata must match the actual single-room HTML5 game with no broken .invalid links',
+    );
+    const yankiPublicRef = `demo-yanki-saati.v${yankiMeta.rows[0].versionNumber}`;
+
+    const yildizMeta = await firstClient.query(
+      `SELECT g.slug, v.version_number AS "versionNumber", v.snapshot->>'html5FileId' AS "html5FileId"
+       FROM event_games g
+       JOIN event_game_versions v ON v.id = g.published_version_id
+       WHERE g.slug = 'demo-yildiz-patikasi'`,
+    );
+    assert.equal(yildizMeta.rowCount, 1);
+    assert.ok(yildizMeta.rows[0].html5FileId, 'Yıldız Patikası must remain playable');
+
+    const archiveSnapshots = await firstClient.query(
+      `SELECT id::text, status, results, awards, peoples_choice_summary
        FROM event_result_snapshots
-       WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv') AND status = 'published'
-       LIMIT 1`,
+       WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv') AND status = 'published'`,
     );
-    assert.equal(archiveSnapshot.rowCount, 1);
-    assert.ok(archiveSnapshot.rows[0].results.length >= 3);
-    const awardLabels = archiveSnapshot.rows[0].awards.map((a) => a.categoryLabel);
-    assert.ok(awardLabels.includes('Birincilik'));
-    assert.ok(awardLabels.includes('İkincilik'));
-    assert.ok(awardLabels.includes('Halkın Favorisi'));
-    assert.ok(archiveSnapshot.rows[0].peoples_choice_summary.length >= 3);
+    assert.equal(archiveSnapshots.rowCount, 1, 'must have exactly one published snapshot');
+    const snap = archiveSnapshots.rows[0];
+    assert.ok(snap.results.length >= 4);
+    const firstPlace = snap.results.filter((r) => r.rank === 1);
+    assert.equal(firstPlace.length, 1, 'must have exactly one rank-1 game');
+    assert.equal(firstPlace[0].slug, 'demo-yanki-saati');
+    assert.equal(firstPlace[0].teamName, 'Atölye Kırkiki');
+    const secondPlace = snap.results.find((r) => r.rank === 2);
+    assert.equal(secondPlace?.slug, 'demo-kiyidaki-fener');
+    assert.equal(secondPlace?.teamName, 'Fener Stüdyo');
+    const yildizResult = snap.results.find((r) => r.slug === 'demo-yildiz-patikasi');
+    assert.ok(yildizResult && yildizResult.rank > 1, 'Yıldız Patikası must remain an ordinary non-winner demo game');
+
+    const rank1Award = snap.awards.find((a) => a.categoryKey === 'rank-1');
+    const rank2Award = snap.awards.find((a) => a.categoryKey === 'rank-2');
+    const pcAward = snap.awards.find((a) => a.categoryKey === 'peoples-choice');
+    assert.equal(rank1Award?.gameSlug, 'demo-yanki-saati');
+    assert.equal(rank1Award?.teamName, 'Atölye Kırkiki');
+    assert.equal(rank2Award?.gameSlug, 'demo-kiyidaki-fener');
+    assert.equal(pcAward?.gameSlug, 'demo-sisli-raflar');
+    assert.equal(snap.peoples_choice_summary[0]?.gameSlug, 'demo-sisli-raflar');
+    assert.equal(snap.peoples_choice_summary[0]?.voteCount, 18);
+
     const archiveCerts = await firstClient.query(
-      `SELECT certificate_number, certificate_type
+      `SELECT certificate_number, certificate_type, game_title, award_label, result_snapshot_id::text AS "snapshotId"
        FROM event_certificates
        WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv') AND status = 'valid'`,
     );
-    assert.ok(archiveCerts.rows.some((c) => c.certificate_type === 'award'));
+    const validAwardCerts = archiveCerts.rows.filter((c) => c.certificate_type === 'award');
+    assert.equal(validAwardCerts.length, 1, 'must have exactly one valid award certificate');
+    assert.equal(validAwardCerts[0].game_title, 'Yankı Saati');
+    assert.equal(validAwardCerts[0].award_label, 'Birincilik');
+    assert.equal(validAwardCerts[0].snapshotId, snap.id);
     assert.ok(archiveCerts.rows.some((c) => c.certificate_type === 'participant'));
-    const awardCertNumber = archiveCerts.rows.find((c) => c.certificate_type === 'award').certificate_number;
+    const awardCertNumber = validAwardCerts[0].certificate_number;
     const participantCertNumber = archiveCerts.rows.find((c) => c.certificate_type === 'participant').certificate_number;
 
     const sampleSocialMedia = await firstClient.query(
@@ -301,7 +366,10 @@ test('demo seed populates all three lifecycle events idempotently and supports e
       '/',
       '/archive',
       '/games',
+      '/games/demo-yanki-saati',
+      '/games/demo-yanki-saati/play',
       '/games/demo-yildiz-patikasi',
+      '/games/demo-yildiz-patikasi/play',
       '/events/demo-basvuru-acik',
       '/events/demo-yarismasi-suruyor',
       '/events/demo-yarismasi-suruyor/social',
@@ -316,6 +384,36 @@ test('demo seed populates all three lifecycle events idempotently and supports e
       const { response, text } = await httpRequest(baseUrl, pathname);
       assert.equal(response.status, 200, `public GET ${pathname} returned ${response.status}: ${text.slice(0, 300)}`);
     }
+
+    // Verify Yankı Saati cover, 3 distinct PNG screenshots, and sandboxed HTML5 assets
+    const mediaHashes = new Set();
+    for (const mediaPath of [
+      `/api/game-content/${yankiPublicRef}/public/media/cover`,
+      `/api/game-content/${yankiPublicRef}/public/media/screenshot/0`,
+      `/api/game-content/${yankiPublicRef}/public/media/screenshot/1`,
+      `/api/game-content/${yankiPublicRef}/public/media/screenshot/2`,
+    ]) {
+      const res = await fetch(`${baseUrl}${mediaPath}`);
+      assert.equal(res.status, 200, `${mediaPath} returned ${res.status}`);
+      assert.equal(res.headers.get('content-type'), 'image/png');
+      const buf = Buffer.from(await res.arrayBuffer());
+      assert.ok(buf.length > 500 && buf.length < 5 * 1024 * 1024, `${mediaPath} byte size out of range: ${buf.length}`);
+      assert.deepEqual(buf.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      mediaHashes.add(createHash('sha256').update(buf).digest('hex'));
+    }
+    assert.equal(mediaHashes.size, 4, 'cover and 3 screenshots must be distinct PNG scenes');
+
+    for (const asset of ['index.html', 'style.css', 'game.js']) {
+      const res = await fetch(`${baseUrl}/api/game-content/${yankiPublicRef}/public/${asset}`);
+      assert.equal(res.status, 200, `asset ${asset} returned ${res.status}`);
+      assert.match(res.headers.get('content-security-policy') || '', /sandbox allow-scripts allow-pointer-lock/);
+      const body = await res.text();
+      assert.doesNotMatch(body, /localStorage|sessionStorage|document\.cookie|indexedDB|https?:\/\//i);
+    }
+
+    // Verify certificate API reports Yankı Saati
+    const awardCertRes = await httpRequest(baseUrl, `/api/certificates/${awardCertNumber}`);
+    assert.match(awardCertRes.text, /Yankı Saati/);
 
     async function signIn(email) {
       const { response, text } = await httpRequest(baseUrl, '/api/auth/sign-in/email', {
@@ -473,5 +571,127 @@ test('demo seed populates all three lifecycle events idempotently and supports e
     assert.doesNotMatch(logs, /postgres(?:ql)?:\/\/[^\s"']+|better-auth\.session_token=[A-Za-z0-9._-]+/i);
   } finally {
     firstClient.release();
+  }
+});
+
+test('upgrading from legacy 7e899b2 demo data cleanly supersedes winner without disabling guards', async (t) => {
+  const previousPassword = process.env.DEMO_ACCOUNT_PASSWORD;
+  process.env.DEMO_ACCOUNT_PASSWORD = demoPassword;
+  const pool = new Pool({ connectionString: databaseUrl, max: 4 });
+  t.after(async () => {
+    if (previousPassword === undefined) delete process.env.DEMO_ACCOUNT_PASSWORD;
+    else process.env.DEMO_ACCOUNT_PASSWORD = previousPassword;
+    await pool.end();
+  });
+
+  const client = await pool.connect();
+  let legacyDbName = null;
+  try {
+    const parsedUrl = new URL(databaseUrl);
+    const baseDbName = parsedUrl.pathname.slice(1);
+    assert.ok(baseDbName.includes('integration'), 'refusing to create sibling DB outside integration server');
+    legacyDbName = `${baseDbName}_legacy_${Date.now()}`;
+    await client.query(`CREATE DATABASE "${legacyDbName}"`);
+
+    const legacyUrl = new URL(databaseUrl);
+    legacyUrl.pathname = `/${legacyDbName}`;
+    const legacyEnv = { ...process.env, DATABASE_URL: legacyUrl.toString(), DEMO_ACCOUNT_PASSWORD: demoPassword };
+
+    // Migrate and seed the sibling DB using the exact 7e899b2 seed-demo.mjs script
+    execFileSync(process.execPath, ['scripts/migrate.mjs'], { cwd: root, env: legacyEnv, stdio: 'pipe' });
+    execFileSync(process.execPath, ['scripts/seed.mjs'], { cwd: root, env: legacyEnv, stdio: 'pipe' });
+    const legacySource = execFileSync('git', ['show', '7e899b2:scripts/seed-demo.mjs'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    const legacyScript = `${legacySource}\n;const __c = new Client({ connectionString: process.env.DATABASE_URL }); await __c.connect(); try { await seedDemoData(__c); } finally { await __c.end(); }`;
+    execFileSync(process.execPath, ['--input-type=module'], {
+      cwd: root,
+      env: legacyEnv,
+      input: legacyScript,
+      stdio: 'pipe',
+    });
+
+    const legacyPool = new Pool({ connectionString: legacyUrl.toString(), max: 2 });
+    const legacyClient = await legacyPool.connect();
+    try {
+      // Confirm legacy baseline: Yıldız Patikası is rank 1, Kuzey Atölyesi is active
+      const beforeSnap = await legacyClient.query(
+        `SELECT status, results FROM event_result_snapshots
+         WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')`,
+      );
+      assert.equal(beforeSnap.rowCount, 1);
+      assert.equal(beforeSnap.rows[0].status, 'published');
+      assert.equal(beforeSnap.rows[0].results.find((r) => r.rank === 1)?.slug, 'demo-yildiz-patikasi');
+
+      // Run new seedDemoData on the legacy DB
+      await seedDemoData(legacyClient);
+      const countsAfterUpgrade = await tableRowCounts(legacyClient);
+
+      // Re-run new seedDemoData to confirm zero duplicates after upgrade
+      await seedDemoData(legacyClient);
+      const countsAfterRerun = await tableRowCounts(legacyClient);
+      assert.deepEqual(countsAfterRerun, countsAfterUpgrade, 're-running after legacy upgrade must not duplicate rows');
+
+      // Verify snapshot history: old is superseded, exactly one published snapshot with Yankı Saati rank 1
+      const snaps = await legacyClient.query(
+        `SELECT snapshot_number AS num, status, results, awards, supersedes_id::text AS "supersedesId"
+         FROM event_result_snapshots
+         WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')
+         ORDER BY snapshot_number ASC`,
+      );
+      assert.equal(snaps.rowCount, 2);
+      assert.equal(snaps.rows[0].status, 'superseded');
+      assert.equal(snaps.rows[1].status, 'published');
+      assert.ok(snaps.rows[1].supersedesId);
+      assert.equal(snaps.rows[1].results.filter((r) => r.rank === 1).length, 1);
+      assert.equal(snaps.rows[1].results.find((r) => r.rank === 1)?.slug, 'demo-yanki-saati');
+      assert.equal(snaps.rows[1].results.find((r) => r.rank === 1)?.teamName, 'Atölye Kırkiki');
+      assert.equal(snaps.rows[1].awards.find((a) => a.categoryKey === 'peoples-choice')?.gameSlug, 'demo-sisli-raflar');
+      assert.equal(snaps.rows[1].awards.find((a) => a.categoryKey === 'rank-2')?.gameSlug, 'demo-kiyidaki-fener');
+
+      // Verify certificates: old W2NN revoked, new YS4T valid with Yankı Saati
+      const certs = await legacyClient.query(
+        `SELECT certificate_number AS num, status, game_title AS "gameTitle"
+         FROM event_certificates
+         WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')
+           AND certificate_type = 'award'
+         ORDER BY id ASC`,
+      );
+      assert.equal(certs.rowCount, 2);
+      assert.equal(certs.rows[0].status, 'revoked');
+      assert.equal(certs.rows[0].gameTitle, 'Yıldız Patikası');
+      assert.equal(certs.rows[1].status, 'valid');
+      assert.equal(certs.rows[1].gameTitle, 'Yankı Saati');
+
+      // Verify archive team switched cleanly to Atölye Kırkiki
+      const archiveTeams = await legacyClient.query(
+        `SELECT name, active FROM event_teams
+         WHERE event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')
+         ORDER BY name`,
+      );
+      assert.equal(archiveTeams.rows.find((t) => t.name === 'Kuzey Atölyesi')?.active, false);
+      assert.equal(archiveTeams.rows.find((t) => t.name === 'Atölye Kırkiki')?.active, true);
+
+      const memberTeam = await legacyClient.query(
+        `SELECT t.name FROM event_team_memberships tm
+         JOIN event_teams t ON t.id = tm.team_id
+         WHERE tm.event_id = (SELECT id FROM events WHERE slug = 'demo-game-jam-arsiv')
+           AND tm.user_id = 'demo-account-participant' AND tm.active`,
+      );
+      assert.equal(memberTeam.rows[0]?.name, 'Atölye Kırkiki');
+    } finally {
+      legacyClient.release();
+      await legacyPool.end();
+    }
+  } finally {
+    if (legacyDbName) {
+      await client.query(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+        [legacyDbName],
+      );
+      await client.query(`DROP DATABASE IF EXISTS "${legacyDbName}"`);
+    }
+    client.release();
   }
 });
