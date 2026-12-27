@@ -14,7 +14,6 @@ import { EventApplicationPortal } from '@/app/components/event-application-porta
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
-import { SignOutButton } from '@/app/components/sign-out-button';
 import { SiteFooter } from '@/app/components/site-footer';
 import { SiteHeader } from '@/app/components/site-header';
 import { ApplyLoading } from '@/app/events/[slug]/apply/apply-loading';
@@ -89,6 +88,13 @@ async function ApplyContent({ params, searchParams }: PageProps) {
         style={themeVars}
         data-event-slug={event.slug}
       >
+        <EventSectionNav
+          slug={event.slug}
+          eventId={event.id}
+          eventStatus={event.status}
+          principal={principal}
+          current="apply"
+        />
         {event.theme.backgroundPath && (
           <div className={styles.bgLayer} aria-hidden="true">
             <img src={event.theme.backgroundPath} alt="" className={styles.bgImage} />
@@ -97,21 +103,6 @@ async function ApplyContent({ params, searchParams }: PageProps) {
         )}
 
         <div className={`container ${styles.wrap}`}>
-          <div className={styles.topbar}>
-            <div className={styles.topbarLinks}>
-              <Link className={styles.backLink} href={`/events/${event.slug}`}>
-                <span aria-hidden="true">←</span> Etkinlik detayı
-              </Link>
-              <EventSectionNav
-                slug={event.slug}
-                eventId={event.id}
-                principal={principal}
-                current="apply"
-              />
-            </div>
-            {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
-          </div>
-
           <header className={styles.masthead}>
             <div className={styles.mastheadTop}>
               <p className={styles.eyebrow}>Başvuru · {event.year}</p>

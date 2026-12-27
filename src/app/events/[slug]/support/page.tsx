@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getAuthenticatedPrincipal } from "@/lib/auth/session-service";
 import { getSupportTickets } from "@/lib/jam/support-service";
+import { findVisibleEventBySlugForPrincipal } from "@/lib/events/event-repository";
 import { AppError } from "@/lib/errors/app-error";
 import { OrganizerSignInForm } from "@/app/components/organizer-sign-in-form";
 import { SupportManagementPanel } from "@/app/components/team-jam-panels";
@@ -17,10 +17,12 @@ export default async function Page({
 }) {
   const { slug } = await params,
     principal = await getAuthenticatedPrincipal(await headers());
+  const eventContext = await findVisibleEventBySlugForPrincipal(slug, principal);
   if (!principal)
     return (
       <>
         <SiteHeader />
+        {eventContext && <EventSectionNav slug={eventContext.slug} eventId={eventContext.id} eventStatus={eventContext.status as 'draft' | 'published' | 'archived'} principal={null} current={null} />}
         <main id="icerik" tabIndex={-1} className="site-shell">
           <section className="management-panel sign-in-panel">
             <h1>Etkinlik desteğine giriş</h1>
@@ -34,32 +36,8 @@ export default async function Page({
     return (
       <>
         <SiteHeader />
+        <EventSectionNav slug={slug} eventId={support.eventId} eventStatus={eventContext?.status as 'draft' | 'published' | 'archived' ?? "draft"} principal={principal} current="support" />
         <main id="icerik" tabIndex={-1} className="site-shell">
-          <div
-            style={{
-              paddingTop: "20px",
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-            }}
-          >
-            <nav
-              className="editor-links"
-              style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px" }}
-              aria-label="Sayfa bağlantıları"
-            >
-              <Link className="back-link" href={`/events/${slug}`}>
-                Etkinliğe dön
-              </Link>
-              <Link className="back-link" href={`/events/${slug}/team`}>
-                Takım alanı
-              </Link>
-              <EventSectionNav slug={slug} eventId={support.eventId} principal={principal} current="support" showApply={false} />
-            </nav>
-            <SignOutButton mode="applicant" eventSlug={slug} />
-          </div>
           <SupportManagementPanel slug={slug} initial={support} />
         </main>
       </>
@@ -70,22 +48,8 @@ export default async function Page({
       return (
         <>
           <SiteHeader />
+          <EventSectionNav slug={slug} eventId={principal.eventMemberships.find((membership) => membership.eventSlug === slug)?.eventId ?? ""} eventStatus={eventContext?.status as 'draft' | 'published' | 'archived' ?? "draft"} principal={principal} current="support" />
           <main id="icerik" tabIndex={-1} className="site-shell">
-            <div
-              style={{
-                paddingTop: "20px",
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "12px",
-              }}
-            >
-              <Link className="back-link" href={`/events/${slug}`}>
-                Etkinliğe dön
-              </Link>
-              <SignOutButton mode="applicant" eventSlug={slug} />
-            </div>
             <h1>Bu bölüm size açık değil</h1>
           </main>
         </>

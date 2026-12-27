@@ -1,12 +1,10 @@
-import Link from 'next/link';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
-import { getVisitorEventBySlug } from '@/lib/events/event-service';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { getSocialWall } from '@/lib/social/social-service';
 import { AppError } from '@/lib/errors/app-error';
 import { EventSectionNav } from '@/app/components/event-section-nav';
-import { SignOutButton } from '@/app/components/sign-out-button';
 import { SiteHeader } from '@/app/components/site-header';
 import { SocialWallPanel } from '@/app/components/social-wall-panel';
 
@@ -21,10 +19,8 @@ export default async function Page({
 }) {
   const { slug } = await params;
   const query = await searchParams;
-  const [principal, publicEvent] = await Promise.all([
-    getAuthenticatedPrincipal(await headers()),
-    getVisitorEventBySlug(slug),
-  ]);
+  const principal = await getAuthenticatedPrincipal(await headers());
+  const eventContext = await findVisibleEventBySlugForPrincipal(slug, principal);
 
   try {
     const data = await getSocialWall(principal, slug, {
@@ -36,40 +32,8 @@ export default async function Page({
     return (
       <>
         <SiteHeader />
+        {eventContext && <EventSectionNav slug={data.event.slug} eventId={eventContext.id} eventStatus={eventContext.status as 'draft' | 'published' | 'archived'} principal={principal} current="social" />}
         <main id="icerik" tabIndex={-1} className="site-shell">
-          <div
-            style={{
-              paddingTop: '20px',
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
-            }}
-          >
-            <nav
-              className="editor-links"
-              style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}
-              aria-label="Sayfa bağlantıları"
-            >
-              {publicEvent && (
-                <Link className="back-link" href={`/events/${encodeURIComponent(data.event.slug)}`}>
-                  Etkinliğe dön
-                </Link>
-              )}
-              {principal && publicEvent && (
-                <EventSectionNav
-                  slug={data.event.slug}
-                  eventId={publicEvent.id}
-                  principal={principal}
-                  current="social"
-                  showApply={publicEvent.status === 'published'}
-                  showParticipation
-                />
-              )}
-            </nav>
-            {principal && <SignOutButton mode="applicant" eventSlug={data.event.slug} />}
-          </div>
           <SocialWallPanel slug={data.event.slug} initial={data} />
         </main>
       </>

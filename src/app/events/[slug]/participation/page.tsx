@@ -1,14 +1,13 @@
-import Link from 'next/link';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
+import { getOwnApplicationForEvent } from '@/lib/applications/application-service';
 import { AppError } from '@/lib/errors/app-error';
 import { getParticipationEvent } from '@/lib/selection/selection-service';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
 import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { ParticipationPanel } from '@/app/components/participation-panel';
-import { SignOutButton } from '@/app/components/sign-out-button';
 import { SiteFooter } from '@/app/components/site-footer';
 import { SiteHeader } from '@/app/components/site-header';
 import styles from '@/app/components/participation.module.css';
@@ -28,11 +27,27 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
   }
 
   const themeVars = buildEventThemeVars(event.theme);
-  const canLinkEventDetail = event.status === 'published' || event.status === 'archived';
+  const isParticipant = Boolean(principal?.eventMemberships.some(
+    (membership) =>
+      membership.eventId === event.id &&
+      membership.roleCode === 'participant' &&
+      membership.status === 'active',
+  ));
+  const application = principal && event.status !== 'draft'
+    ? await getOwnApplicationForEvent(principal, event.slug)
+    : null;
+  const hasApplication = Boolean(application) || event.status === 'draft';
 
   return (
     <>
       <SiteHeader />
+      <EventSectionNav
+        slug={event.slug}
+        eventId={event.id}
+        eventStatus={event.status}
+        principal={principal}
+        current="participation"
+      />
       <main
         id="icerik"
         tabIndex={-1}
@@ -41,26 +56,15 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
         data-event-slug={event.slug}
       >
         <div className={`container ${styles.wrap}`}>
-          <div className={styles.topbar}>
-            <div className={styles.topbarLinks}>
-              {canLinkEventDetail && (
-                <Link className={styles.backLink} href={`/events/${event.slug}`}>
-                  <span aria-hidden="true">←</span> Etkinlik detayı
-                </Link>
-              )}
-              <EventSectionNav
-                slug={event.slug}
-                eventId={event.id}
-                principal={principal}
-                current="participation"
-                showApply={event.status === 'published'}
-              />
-            </div>
-            {principal && <SignOutButton mode="applicant" eventSlug={event.slug} />}
-          </div>
-
           {principal ? (
-            <ParticipationPanel slug={event.slug} eventName={event.name} />
+            <ParticipationPanel
+              slug={event.slug}
+              eventName={event.name}
+              eventStatus={event.status}
+              applicationStatus={application?.application.applicationStatus ?? null}
+              hasApplication={hasApplication}
+              isParticipant={isParticipant}
+            />
           ) : (
             <section
               className={`${styles.panel} ${styles.signInPanel}`}

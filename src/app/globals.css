@@ -194,7 +194,8 @@ html {
   background-color: var(--surface-canvas);
   color: var(--text-primary);
   font-family: var(--font-body);
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
+  scroll-padding-top: var(--nav-height);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

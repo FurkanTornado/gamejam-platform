@@ -17,7 +17,11 @@ export default async function PlayGamePage({ params }: { params: Promise<{ slug:
       <main id="icerik" tabIndex={-1} className={styles.player}>
         <Link className="back-link" href={`/games/${game.slug}`}>← {String(game.title)}</Link>
         <h1>{String(game.title)}</h1>
-        <GamePlayer title={String(game.title)} publicReference={`${game.slug}.v${game.versionNumber}`} />
+        <GamePlayer
+          title={String(game.title)}
+          publicReference={`${game.slug}.v${game.versionNumber}`}
+          gameHref={`/games/${game.slug}`}
+        />
       </main>
     </>
   );

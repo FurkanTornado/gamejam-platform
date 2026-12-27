@@ -199,10 +199,15 @@ test('invitation button, accepted next-step wording, and role-based section link
   const renderNav = (principal) => renderToStaticMarkup(createElement(sectionNav.EventSectionNav, {
     slug: 'sentetik-jam',
     eventId: '10',
+    eventStatus: 'published',
     principal,
     current: 'apply',
+    variant: 'menu',
   }));
-  assert.equal(renderNav(null), '');
+  const visitorHtml = renderNav(null);
+  assert.match(visitorHtml, /Başvuru/);
+  assert.match(visitorHtml, /Sosyal alan/);
+  assert.doesNotMatch(visitorHtml, /Eğitimler|Kişisel hakediş|Takımım/);
   const applicantHtml = renderNav(makePrincipal([{ id: '1', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'applicant', status: 'active' }]));
   assert.match(applicantHtml, /Başvuru/);
   assert.match(applicantHtml, /Katılım/);
@@ -218,14 +223,20 @@ test('invitation button, accepted next-step wording, and role-based section link
     assert.match(staffHtml, /Kişisel hakediş/);
   }
 
-  // Revoked or cross-event or jury/organizer-only must not expose staff/participant links.
+  const organizerHtml = renderNav(makePrincipal([
+    { id: '8', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'organizer', status: 'active' },
+  ]));
+  assert.match(organizerHtml, /Eğitimler|Kişisel hakediş/);
+  assert.doesNotMatch(organizerHtml, /Takımım/);
+
+  // Revoked and cross-event memberships do not expose role-specific links.
   const revokedHtml = renderNav(makePrincipal([
     { id: '4', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'instructor', status: 'revoked' },
     { id: '5', eventId: '99', eventSlug: 'other', eventName: 'O', roleCode: 'participant', status: 'active' },
     { id: '6', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'jury', status: 'active' },
-    { id: '7', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'organizer', status: 'active' },
+    { id: '7', eventId: '10', eventSlug: 'sentetik-jam', eventName: 'E', roleCode: 'applicant', status: 'active' },
   ]));
-  assert.doesNotMatch(revokedHtml, /Eğitimler|Kişisel hakediş/);
+  assert.doesNotMatch(revokedHtml, /Eğitimler|Kişisel hakediş|Takımım|Destek/);
 });
 
 test('applicant and participation component contracts avoid forbidden technical leaks', async () => {

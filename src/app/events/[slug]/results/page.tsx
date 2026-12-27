@@ -26,8 +26,8 @@ export default async function EventResultsPage({
   return (
     <>
       <SiteHeader />
+      <EventSectionNav slug={event.slug} eventId={event.id} eventStatus={event.status as 'draft' | 'published' | 'archived'} principal={principal} current="results" />
       <main id="icerik" tabIndex={-1} className={styles.page}>
-        <EventSectionNav slug={event.slug} eventId={event.id} principal={principal} current="results" />
         <div className={styles.header}>
           <div>
             <p className={styles.eyebrow}>{data.event.name}</p>

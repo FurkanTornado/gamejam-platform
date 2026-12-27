@@ -1,20 +1,94 @@
-"use client";
-import { useRef, useState } from "react";
-import styles from "./games.module.css";
+'use client';
 
-export function GamePlayer({ title, publicReference }: { title: string; publicReference: string }) {
-  const frame = useRef<HTMLIFrameElement | null>(null), startButton = useRef<HTMLButtonElement | null>(null);
-  const [playing, setPlaying] = useState(false), [restart, setRestart] = useState(0);
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import styles from './games.module.css';
+
+export function GamePlayer({
+  title,
+  publicReference,
+  gameHref,
+}: {
+  title: string;
+  publicReference: string;
+  gameHref: string;
+}) {
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const [restart, setRestart] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const source = `/api/game-content/${publicReference}/public/index.html`;
-  return <section aria-label={`${title} oyun alanı`}>
-    {!playing ? <button ref={startButton} className={styles.button} type="button" onClick={() => setPlaying(true)}>Oyna</button> : <>
+
+  function restartGame() {
+    setLoaded(false);
+    setRestart((value) => value + 1);
+  }
+
+  function focusGame() {
+    window.requestAnimationFrame(() => {
+      frame.current?.focus({ preventScroll: true });
+      frame.current?.contentWindow?.focus();
+    });
+  }
+
+  useEffect(() => {
+    const currentFrame = frame.current;
+    if (!currentFrame) return;
+
+    let didLoad = false;
+    const handleLoad = () => {
+      didLoad = true;
+      setLoaded(true);
+      focusGame();
+    };
+
+    currentFrame.addEventListener('load', handleLoad);
+    focusGame();
+    const fallbackTimer = window.setTimeout(() => {
+      if (didLoad) return;
+      setLoaded(true);
+      focusGame();
+    }, 1200);
+
+    return () => {
+      currentFrame.removeEventListener('load', handleLoad);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [restart]);
+
+  return (
+    <section className={styles.playerShell} aria-label={`${title} oyun alanı`}>
       <div className={styles.playerToolbar}>
-        <button className={styles.secondary} type="button" onClick={() => setRestart((value) => value + 1)}>Yeniden başlat</button>
-        <button className={styles.secondary} type="button" onClick={() => frame.current?.requestFullscreen()}>Tam ekran</button>
-        <button className={styles.secondary} type="button" onClick={() => { setPlaying(false); requestAnimationFrame(() => startButton.current?.focus()); }}>Oyundan çık</button>
+        <button className={styles.secondary} type="button" onClick={restartGame}>
+          Yeniden başlat
+        </button>
+        <button
+          className={styles.secondary}
+          type="button"
+          onClick={() => void frame.current?.requestFullscreen()}
+        >
+          Tam ekran
+        </button>
+        <Link className={styles.secondary} href={gameHref}>
+          Oyundan çık
+        </Link>
       </div>
       <div className={styles.screen}>
-        <iframe key={restart} ref={frame} src={source} title={`${title} oynanışı`} sandbox="allow-scripts allow-pointer-lock" allow="fullscreen; gamepad" referrerPolicy="no-referrer" />
+        {!loaded && (
+          <p className={styles.playerLoading} role="status" aria-live="polite">
+            Oyun yükleniyor…
+          </p>
+        )}
+        <iframe
+          key={restart}
+          ref={frame}
+          src={source}
+          title={`${title} oynanışı`}
+          tabIndex={0}
+          sandbox="allow-scripts allow-pointer-lock"
+          allow="fullscreen; gamepad"
+          referrerPolicy="no-referrer"
+        />
       </div>
-    </>}</section>;
+    </section>
+  );
 }
