@@ -4,19 +4,21 @@ import type { AuthenticatedPrincipal } from '@/lib/auth/roles';
 import { listOrganizerEvents } from '@/lib/events/event-management';
 import { AppError, toAppError } from '@/lib/errors/app-error';
 import { csvSafeCell } from '@/lib/budget/budget-types';
+import { getPublicResultsForEvent } from '@/lib/jury/jury-service';
 import type { ComparisonRow, ReportFilters } from './reports-types';
 import {
   getApplicationReport,
   getBudgetReport,
   getComparisonRows,
   getDeliveryReport,
+  getJuryReportCounts,
   getPayoutReport,
   getReportFilterOptions,
   getTrainingReport,
 } from './reports-repository';
 
 type SearchInput = URLSearchParams | Record<string, string | string[] | undefined>;
-type ReportSection = 'applications' | 'training' | 'payouts' | 'budget' | 'games';
+type ReportSection = 'applications' | 'training' | 'payouts' | 'budget' | 'games' | 'jury';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STATUS_LABELS: Record<string, string> = {
@@ -38,9 +40,18 @@ const PERCENT_FORMATTER = new Intl.NumberFormat('tr-TR', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+const SCORE_FORMATTER = new Intl.NumberFormat('tr-TR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 export function formatReportPercent(value: number): string {
   return PERCENT_FORMATTER.format(value);
+}
+
+function formatReportScore(value: string): string {
+  const score = Number(value);
+  return Number.isFinite(score) ? SCORE_FORMATTER.format(score) : '—';
 }
 
 function readOne(input: SearchInput, key: string): string | null {
@@ -115,14 +126,17 @@ export async function getEventReport(
   const filters = parseReportFilters(input);
   try {
     const db = getDatabasePool();
-    const [applications, training, payouts, budget, games, options] = await Promise.all([
+    const [applications, training, payouts, budget, games, options, juryCounts, publicResults] = await Promise.all([
       getApplicationReport(db, event.id, filters),
       getTrainingReport(db, event.id, filters),
       getPayoutReport(db, event.id, filters),
       getBudgetReport(db, event.id, event.slug),
       getDeliveryReport(db, event.id, filters),
       getReportFilterOptions(db, event.id),
+      getJuryReportCounts(db, event.id),
+      getPublicResultsForEvent(event.slug, principal),
     ]);
+    const visibleSnapshot = publicResults && publicResults.published ? publicResults.snapshot : null;
     return {
       event: { slug: event.slug, name: event.name },
       reportDate: formatReportDate(new Date().toISOString()),
@@ -138,6 +152,25 @@ export async function getEventReport(
         unsubmittedTeamCount: Number(games.unsubmitted_team_count),
         versionCount: Number(games.version_count),
         publishedGameCount: Number(games.published_game_count),
+      },
+      jury: {
+        ...juryCounts,
+        resultsPublished: Boolean(visibleSnapshot),
+        results: visibleSnapshot ? {
+          rows: visibleSnapshot.results.map((row) => ({
+            title: row.title,
+            teamName: row.teamName,
+            score: row.score,
+            rank: row.rank,
+            tied: row.tied,
+          })),
+          awards: visibleSnapshot.awards.map((award) => ({
+            categoryLabel: award.categoryLabel,
+            gameTitle: award.gameTitle,
+            teamName: award.teamName,
+            kind: award.kind,
+          })),
+        } : null,
       },
     };
   } catch (error) {
@@ -180,6 +213,23 @@ function sectionRows(report: Awaited<ReturnType<typeof getEventReport>>, section
     case 'games':
       rows.push(['Takım', report.games.teamCount], ['Teslim eden takım', report.games.submittedTeamCount], ['Teslim etmeyen takım', report.games.unsubmittedTeamCount], ['Sürüm', report.games.versionCount], ['Yayımlanan oyun', report.games.publishedGameCount]);
       return rows;
+    case 'jury':
+      rows.push(
+        ['Atanan değerlendirme', report.jury.assignedEvaluations],
+        ['Tamamlanan değerlendirme', report.jury.completedEvaluations],
+        ['Değerlendirilen oyun', report.jury.evaluatedGames],
+        ['Geçerli oy', report.jury.validVotes],
+        ['Geçersiz oy', report.jury.invalidVotes],
+      );
+      if (!report.jury.results) {
+        rows.push(['Sonuç', 'Henüz yayımlanmadı']);
+        return rows;
+      }
+      rows.push(['Sıra', 'Oyun', 'Takım', 'Toplam puan']);
+      for (const row of report.jury.results.rows) rows.push([row.rank ?? '—', row.title, row.teamName, formatReportScore(row.score)]);
+      rows.push(['Ödül', 'Kazanan oyun', 'Takım']);
+      for (const award of report.jury.results.awards) rows.push([award.categoryLabel, award.gameTitle, award.teamName]);
+      return rows;
   }
 }
 
@@ -198,7 +248,7 @@ export async function exportEventReportCsv(
   input: SearchInput,
   sectionValue: string | null,
 ) {
-  if (!sectionValue || !['applications', 'training', 'payouts', 'budget', 'games'].includes(sectionValue)) {
+  if (!sectionValue || !['applications', 'training', 'payouts', 'budget', 'games', 'jury'].includes(sectionValue)) {
     throw new AppError('VALIDATION_ERROR', 'Rapor bölümü geçersiz.');
   }
   const section = sectionValue as ReportSection;
@@ -270,7 +320,7 @@ export async function getOrganizerComparison(principal: AuthenticatedPrincipal, 
 export async function exportComparisonCsv(principal: AuthenticatedPrincipal, input: SearchInput) {
   const report = await getOrganizerComparison(principal, input);
   const rows: unknown[][] = [
-    ['Etkinlik', 'Yıl', 'Başvuru', 'Kabul oranı (%)', 'Devam oranı (%)', 'Eğitim saati', 'Takım', 'Teslim', 'Gelir (TL)', 'Gider (TL)'],
+    ['Etkinlik', 'Yıl', 'Başvuru', 'Kabul oranı (%)', 'Devam oranı (%)', 'Eğitim saati', 'Takım', 'Teslim', 'Oy', 'Gelir (TL)', 'Gider (TL)'],
     ...report.rows.map((row) => [
       row.name,
       row.year,
@@ -280,9 +330,10 @@ export async function exportComparisonCsv(principal: AuthenticatedPrincipal, inp
       (row.training_minutes / 60).toFixed(2).replace('.', ','),
       row.team_count,
       row.submitted_team_count,
+      row.valid_vote_count,
       row.income_cents,
       row.expense_cents,
     ]),
   ];
-  return csvDocument(rows, (rowIndex, columnIndex) => rowIndex > 0 && (columnIndex === 8 || columnIndex === 9));
+  return csvDocument(rows, (rowIndex, columnIndex) => rowIndex > 0 && (columnIndex === 9 || columnIndex === 10));
 }

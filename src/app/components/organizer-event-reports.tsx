@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { PrintReportButton } from '@/app/components/print-report-button';
 import { formatKurusTr } from '@/lib/budget/budget-types';
 import { formatReportPercent, type getEventReport } from '@/lib/reports/reports-service';
+import { formatScoreTr } from '@/lib/jury/jury-types';
 
 type Report = Awaited<ReturnType<typeof getEventReport>>;
 
@@ -180,6 +181,41 @@ export function OrganizerEventReports({ report }: { report: Report }) {
         <div className="reportSectionHeading"><div><h2 id="games-heading">Oyun teslimi</h2><p>Tarih süzgeci sürümlerin ve yayınların tarihine göre uygulanır; takım toplamı tüm takımları kapsar. Kişi süzgeçleri takım üyelerinin başvurularına göre uygulanır. Demo oyunlar sayılmaz.</p></div><CsvLink slug={report.event.slug} section="games" query={query} /></div>
         <SummaryCards items={[{ label: 'Takım', value: report.games.teamCount }, { label: 'Teslim eden', value: report.games.submittedTeamCount }, { label: 'Teslim etmeyen', value: report.games.unsubmittedTeamCount }, { label: 'Sürüm', value: report.games.versionCount }, { label: 'Yayımlanan oyun', value: report.games.publishedGameCount }]} />
         <ValueBars title="Teslim ve yayın sayıları" rows={[{ label: 'Teslim eden takım', value: String(report.games.submittedTeamCount), weight: report.games.submittedTeamCount }, { label: 'Teslim etmeyen takım', value: String(report.games.unsubmittedTeamCount), weight: report.games.unsubmittedTeamCount }, { label: 'Sürüm', value: String(report.games.versionCount), weight: report.games.versionCount }, { label: 'Yayımlanan oyun', value: String(report.games.publishedGameCount), weight: report.games.publishedGameCount }]} />
+      </section>
+
+      <section className="reportSection" aria-labelledby="jury-heading">
+        <div className="reportSectionHeading">
+          <div><h2 id="jury-heading">Jüri ve sonuçlar</h2><p>Jüri puanları ve notları kişi bazında gösterilmez. Oy sayıları geçerli ve geçersiz oy kayıtlarını içerir.</p></div>
+          <CsvLink slug={report.event.slug} section="jury" query={query} />
+        </div>
+        <SummaryCards items={[
+          { label: 'Atanan değerlendirme', value: report.jury.assignedEvaluations },
+          { label: 'Tamamlanan değerlendirme', value: report.jury.completedEvaluations },
+          { label: 'Değerlendirilen oyun', value: report.jury.evaluatedGames },
+          { label: 'Geçerli oy', value: report.jury.validVotes },
+          { label: 'Geçersiz oy', value: report.jury.invalidVotes },
+        ]} />
+        {!report.jury.results ? <p className="reportEmpty">Sonuçlar henüz yayımlanmadı.</p> : (
+          <>
+            {report.jury.results.rows.length > 0 && (
+              <div className="reportTableWrap"><table>
+                <thead><tr><th scope="col">Sıra</th><th scope="col">Oyun</th><th scope="col">Takım</th><th scope="col">Toplam puan</th></tr></thead>
+                <tbody>{report.jury.results.rows.map((row, index) => (
+                  <tr key={`${row.title}-${index}`}><td>{row.rank === null ? '—' : row.rank}{row.tied ? ' (eşit)' : ''}</td><th scope="row">{row.title}</th><td>{row.teamName}</td><td>{formatScoreTr(row.score)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+            {report.jury.results.awards.length > 0 && (
+              <div className="reportTableWrap"><table>
+                <thead><tr><th scope="col">Ödül</th><th scope="col">Kazanan oyun</th><th scope="col">Takım</th></tr></thead>
+                <tbody>{report.jury.results.awards.map((award, index) => (
+                  <tr key={`${award.categoryLabel}-${index}`}><th scope="row">{award.categoryLabel}</th><td>{award.gameTitle}</td><td>{award.teamName}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+            {report.jury.results.rows.length === 0 && report.jury.results.awards.length === 0 && <p className="reportEmpty">Yayımlanmış sonuçlarda gösterilecek kayıt yok.</p>}
+          </>
+        )}
       </section>
     </article>
     </div>

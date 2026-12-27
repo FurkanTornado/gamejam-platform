@@ -236,6 +236,6 @@ export function formatEventDateTr(isoDate: string): string {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-    timeZone: 'Europe/Istanbul',
-  }).format(new Date(`${isoDate}T00:00:00+03:00`));
+    timeZone: 'UTC',
+  }).format(new Date(`${isoDate}T00:00:00Z`));
 }
