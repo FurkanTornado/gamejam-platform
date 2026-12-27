@@ -3,10 +3,14 @@ import { EventArtwork } from '@/app/components/event-artwork';
 import { EventCard } from '@/app/components/event-card';
 import { EventCountdown } from '@/app/components/event-countdown';
 import { buildEventThemeVars, formatEventDateTr } from '@/app/components/event-theme';
+import { GameCard, type PublicGame } from '@/app/components/game-card';
+import { HomeGameShowcase } from '@/app/components/home-game-showcase';
 import { RevealOnScroll } from '@/app/components/reveal-on-scroll';
 import { SiteFooter } from '@/app/components/site-footer';
 import { SiteHeader } from '@/app/components/site-header';
 import { listPublishedEvents } from '@/lib/events/event-service';
+import { listPublishedGames } from '@/lib/games/game-service';
+import { getLatestPublishedWinnerDestination, getLatestPublishedWinnerGameSlugs } from '@/lib/jury/jury-service';
 import styles from '@/app/page.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +40,24 @@ function formatMaybeDate(value: string): string {
 }
 
 export default async function HomePage() {
-  const events = await listPublishedEvents();
+  const [events, gameRows, winnerSlugs, winnerDestination] = await Promise.all([
+    listPublishedEvents(),
+    listPublishedGames().catch(() => []),
+    getLatestPublishedWinnerGameSlugs().catch(() => []),
+    getLatestPublishedWinnerDestination().catch(() => null),
+  ]);
+  const winners = new Set(winnerSlugs);
+  const winnerOrder = new Map(winnerSlugs.map((slug, index) => [slug, index]));
+  const orderedGameRows = [...gameRows].sort((left, right) => {
+    const leftIndex = winnerOrder.get(String(left.slug));
+    const rightIndex = winnerOrder.get(String(right.slug));
+    if (leftIndex !== undefined && rightIndex !== undefined) return leftIndex - rightIndex;
+    if (leftIndex !== undefined) return -1;
+    if (rightIndex !== undefined) return 1;
+    return 0;
+  });
+  const showcaseGames = orderedGameRows.slice(0, 4) as unknown as PublicGame[];
+  const selectedGames = orderedGameRows.slice(0, 6);
   const featuredIndex = pickFeaturedIndex(events);
   const featured = events[featuredIndex] ?? null;
   const remaining = featured ? events.filter((_, idx) => idx !== featuredIndex) : [];
@@ -61,7 +82,10 @@ export default async function HomePage() {
                 Üniversite game jam buluşmalarını takip et, takvim ve kuralları incele, açık etkinliklere başvurunu yap.
               </p>
               <div className={styles.heroActions}>
-                <a className="btn btn-primary" href="#etkinlikler">
+                <Link className="btn btn-primary" href="/games">
+                  Oyunları keşfet
+                </Link>
+                <a className="btn btn-ghost" href="#etkinlikler">
                   Etkinlikleri incele
                 </a>
                 <Link className="btn btn-ghost" href="/archive">
@@ -97,13 +121,70 @@ export default async function HomePage() {
           </div>
         </section>
 
-        <section
-          id="etkinlikler"
-          className={styles.spotlightSection}
-          aria-labelledby="events-heading"
-        >
+        {showcaseGames.length > 0 && (
+          <HomeGameShowcase
+            games={showcaseGames}
+            winnerSlugs={winnerSlugs}
+            winnerDestination={winnerDestination}
+          />
+        )}
+
+        {featured && featuredStages.length > 0 && (
+          <section
+            className={`${styles.band} ${styles.bandTinted}`}
+            aria-labelledby="stages-heading"
+          >
+            <RevealOnScroll className="container">
+              <div className={styles.sectionHead}>
+                <h2 id="stages-heading" className={styles.sectionTitle}>
+                  {featured.name} takvimi
+                </h2>
+                <Link className="btn btn-ghost" href={`/events/${featured.slug}`}>
+                  Tüm ayrıntılar →
+                </Link>
+              </div>
+              <ol className={styles.timelineRail}>
+                {featuredStages.map((stage, index) => (
+                  <li className={styles.timelineItem} key={`${stage.name}-${index}`}>
+                    <span className={styles.timelineDot} aria-hidden="true" />
+                    <h3 className={styles.timelineTitle}>{stage.name}</h3>
+                    <p className={styles.timelineDate}>
+                      {formatMaybeDate(stage.startDate)} – {formatMaybeDate(stage.endDate)}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </RevealOnScroll>
+          </section>
+        )}
+
+        {selectedGames.length > 0 && (
+          <section className={`${styles.band} ${styles.gameSelection}`} aria-labelledby="home-games-heading">
+            <RevealOnScroll className="container">
+              <div className={styles.sectionHead}>
+                <div>
+                  <p className={styles.gameSelectionEyebrow}>Dönem seçkisi</p>
+                  <h2 id="home-games-heading" className={styles.sectionTitle}>Katılan oyunlardan bir seçki</h2>
+                </div>
+                <Link className="btn btn-ghost" href="/games">Tüm oyunları gör <span aria-hidden="true">→</span></Link>
+              </div>
+              <div className={styles.gameSelectionGrid}>
+                {selectedGames.map((game) => (
+                  <GameCard
+                    key={String(game.slug)}
+                    game={game as never}
+                    winner={winners.has(String(game.slug))}
+                    headingLevel={3}
+                  />
+                ))}
+              </div>
+            </RevealOnScroll>
+          </section>
+        )}
+
+        <section id="etkinlikler" className={styles.spotlightSection} aria-labelledby="events-heading">
           <div className="container">
-            <h2 id="events-heading" className="sr-only">Yayındaki etkinlikler</h2>
+            <h2 id="events-heading" className={styles.eventsHeading}>Yayındaki etkinlikler</h2>
 
             {featured ? (
               <article
@@ -138,10 +219,7 @@ export default async function HomePage() {
                     <p className={styles.spotlightDesc}>{featured.description}</p>
                   </div>
                   <div className={styles.spotlightActions}>
-                    <Link
-                      className={styles.spotlightCta}
-                      href={`/events/${featured.slug}`}
-                    >
+                    <Link className={styles.spotlightCta} href={`/events/${featured.slug}`}>
                       Etkinlik sayfası <span aria-hidden="true">→</span>
                     </Link>
                   </div>
@@ -153,42 +231,11 @@ export default async function HomePage() {
                 <p className={styles.emptyText}>
                   Yeni game jam buluşmaları duyurulduğunda burada listelenecek. Dilersen tamamlanmış etkinlikleri arşivde görebilirsin.
                 </p>
-                <Link className="btn" href="/archive">
-                  Arşive git
-                </Link>
+                <Link className="btn" href="/archive">Arşive git</Link>
               </div>
             )}
           </div>
         </section>
-
-        {featured && featuredStages.length > 0 && (
-          <section
-            className={`${styles.band} ${styles.bandTinted}`}
-            aria-labelledby="stages-heading"
-          >
-            <RevealOnScroll className="container">
-              <div className={styles.sectionHead}>
-                <h2 id="stages-heading" className={styles.sectionTitle}>
-                  {featured.name} takvimi
-                </h2>
-                <Link className="btn btn-ghost" href={`/events/${featured.slug}`}>
-                  Tüm ayrıntılar →
-                </Link>
-              </div>
-              <ol className={styles.timelineRail}>
-                {featuredStages.map((stage, index) => (
-                  <li className={styles.timelineItem} key={`${stage.name}-${index}`}>
-                    <span className={styles.timelineDot} aria-hidden="true" />
-                    <h3 className={styles.timelineTitle}>{stage.name}</h3>
-                    <p className={styles.timelineDate}>
-                      {formatMaybeDate(stage.startDate)} – {formatMaybeDate(stage.endDate)}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            </RevealOnScroll>
-          </section>
-        )}
 
         {remaining.length > 0 && (
           <section className={styles.band} aria-labelledby="more-events-heading">
