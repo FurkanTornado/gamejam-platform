@@ -22,8 +22,8 @@ export default async function EventVotePage({
   return (
     <>
       <SiteHeader />
+      <EventSectionNav slug={event.slug} eventId={event.id} eventStatus={event.status as 'draft' | 'published' | 'archived'} principal={principal} current="vote" />
       <main id="icerik" tabIndex={-1} className={styles.page}>
-        <EventSectionNav slug={event.slug} eventId={event.id} principal={principal} current="vote" />
         <div className={styles.header}>
           <div>
             <p className={styles.eyebrow}>{event.name}</p>

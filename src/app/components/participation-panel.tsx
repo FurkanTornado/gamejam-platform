@@ -14,9 +14,20 @@ type InvitationState = {
 type Props = {
   slug: string;
   eventName?: string;
+  eventStatus: 'draft' | 'published' | 'archived';
+  applicationStatus: string | null;
+  hasApplication: boolean;
+  isParticipant: boolean;
 };
 
-export function ParticipationPanel({ slug, eventName }: Props) {
+export function ParticipationPanel({
+  slug,
+  eventName,
+  eventStatus,
+  applicationStatus,
+  hasApplication,
+  isParticipant,
+}: Props) {
   const [invitation, setInvitation] = useState<InvitationState | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState<'confirm' | 'decline' | null>(null);
@@ -29,6 +40,8 @@ export function ParticipationPanel({ slug, eventName }: Props) {
 
   const endpoint = `/api/events/${encodeURIComponent(slug)}/participation`;
   const applyHref = `/events/${encodeURIComponent(slug)}/apply`;
+  const eventHref = `/events/${encodeURIComponent(slug)}`;
+  const participantHref = `/events/${encodeURIComponent(slug)}/team`;
 
   const loadInvitation = useCallback(async () => {
     setLoading(true);
@@ -147,10 +160,39 @@ export function ParticipationPanel({ slug, eventName }: Props) {
 
       {!loading && !error && !outcome && !invitation && (
         <div className={`${styles.statusBox} ${styles.statusNeutral}`} role="status">
-          <p className={styles.statusTitle}>Bekleyen katılım daveti bulunmuyor</p>
+          <p className={styles.statusTitle}>
+            {isParticipant
+              ? 'Katılımınız onaylanmış'
+              : applicationStatus === 'accepted'
+                ? 'Başvurunuz kabul edilmiş'
+                : applicationStatus === 'waitlisted'
+                  ? 'Yedek listesindesiniz'
+                  : applicationStatus === 'rejected'
+                    ? 'Başvurunuz kabul edilmemiş'
+                    : applicationStatus === 'withdrawn'
+                      ? 'Başvurunuz geri çekilmiş'
+                      : applicationStatus
+                        ? 'Bekleyen katılım daveti bulunmuyor'
+                        : hasApplication
+                          ? 'Başvurunuz kaydedilmiş'
+                          : 'Bu hesap için başvuru kaydı bulunmuyor'}
+          </p>
           <p className={styles.statusText}>
-            Şu anda yanıtlamanız gereken aktif bir davet yok. Başvurunuzun güncel durumunu
-            başvuru sayfanızdan görebilirsiniz.
+            {isParticipant
+              ? 'Etkinliğe katılımınız tamamlandı. Takım çalışma alanınızdan güncel etkinlik işlerini izleyebilirsiniz.'
+              : applicationStatus === 'accepted'
+                ? 'Katılım daveti henüz oluşturulmamış veya artık yanıt beklemiyor.'
+                : applicationStatus === 'waitlisted'
+                  ? 'Sıranız geldiğinde size katılım daveti gönderilecek.'
+                  : applicationStatus === 'rejected'
+                    ? 'Bu başvuru için yanıtlanacak bir katılım daveti yok.'
+                    : applicationStatus === 'withdrawn'
+                      ? 'Bu başvuru için yanıtlanacak bir katılım daveti yok.'
+                      : applicationStatus
+                        ? 'Başvurunuzun güncel durumunu başvuru sayfanızdan görebilirsiniz.'
+                        : hasApplication
+                          ? 'Etkinlik taslak durumundayken yanıt bekleyen bir katılım daveti gösterilmiyor.'
+                          : 'Bu sayfada yanıtlayabileceğiniz bir katılım daveti bulunmuyor.'}
           </p>
         </div>
       )}
@@ -228,12 +270,17 @@ export function ParticipationPanel({ slug, eventName }: Props) {
       )}
 
       <div className={styles.footerLinks}>
-        <Link className={styles.btnSecondary} href={applyHref}>
-          Başvuruma dön
-        </Link>
-        <Link className={styles.backLink} href="/">
-          Etkinliklere göz at <span aria-hidden="true">→</span>
-        </Link>
+        {eventStatus === 'published' && isParticipant ? (
+          <Link className={styles.btnSecondary} href={participantHref}>Takım alanına dön</Link>
+        ) : eventStatus === 'published' && applicationStatus ? (
+          <Link className={styles.btnSecondary} href={applyHref}>Başvuru durumuma dön</Link>
+        ) : eventStatus === 'published' ? (
+          <Link className={styles.btnSecondary} href={applyHref}>Başvuru sayfasına git</Link>
+        ) : eventStatus === 'archived' ? (
+          <Link className={styles.btnSecondary} href={eventHref}>Etkinlik sayfasına dön</Link>
+        ) : (
+          <Link className={styles.btnSecondary} href="/sign-in">Hesabıma dön</Link>
+        )}
       </div>
     </section>
   );

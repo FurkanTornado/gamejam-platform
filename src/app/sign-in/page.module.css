@@ -39,6 +39,10 @@
   font-weight: 650;
 }
 
+.accountCard > nav {
+  margin-top: 20px;
+}
+
 .accountLinks {
   display: flex;
   flex-wrap: wrap;

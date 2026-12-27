@@ -5,6 +5,7 @@ import { OrganizerSignInForm } from '@/app/components/organizer-sign-in-form';
 import { SignOutButton } from '@/app/components/sign-out-button';
 import { EventSectionNav } from '@/app/components/event-section-nav';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
+import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { APP_ROLES } from '@/lib/auth/roles';
 import styles from './page.module.css';
 
@@ -29,11 +30,14 @@ export default async function SignInPage() {
   }
 
   const memberships = principal.eventMemberships.filter((membership) => membership.status === 'active');
-  const eventGroups = [...new Map(memberships.map((membership) => [membership.eventId, {
+  const eventGroups = await Promise.all([...new Map(memberships.map((membership) => [membership.eventId, {
     id: membership.eventId,
     slug: membership.eventSlug,
     name: membership.eventName,
-  }])).values()];
+  }])).values()].map(async (event) => ({
+    ...event,
+    status: (await findVisibleEventBySlugForPrincipal(event.slug, principal))?.status ?? 'draft',
+  })));
   const hasOrganizerAccess = principal.globalRoles.includes('system_admin') || memberships.some(
     (membership) => membership.roleCode === 'organizer',
   );
@@ -83,10 +87,10 @@ export default async function SignInPage() {
               <EventSectionNav
                 slug={event.slug}
                 eventId={event.id}
+                eventStatus={event.status as 'draft' | 'published' | 'archived'}
                 principal={principal}
-                current="apply"
-                showApply={false}
-                showParticipation={false}
+                current={null}
+                variant="menu"
               />
             </section>
           );
