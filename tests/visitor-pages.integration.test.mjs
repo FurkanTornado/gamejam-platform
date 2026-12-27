@@ -153,7 +153,7 @@ test('visitor routes show published events and keep drafts and archives in their
     assert.match(winnerGame, /Hareketi durdur/);
     assert.match(winnerGame, /aria-current="page"[^>]*href="\/winner"/);
     assert.ok((winnerGame.match(/class="[^"]*confetti/g) ?? []).length >= 70);
-    const secondDemoResponse = await fetch(`${baseUrl}/games/demo-kiyidaki-fener`);
+    const secondDemoResponse = await fetch(`${baseUrl}/games/demo-sessiz-fener`);
     const secondDemo = await secondDemoResponse.text();
     assert.equal(secondDemoResponse.status, 200);
     assert.doesNotMatch(secondDemo, /Dönemin Birincisi|class="[^"]*confetti/);

@@ -34,9 +34,9 @@ Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenin
 | `demo-organizer@gamejam.invalid` | Organizatör | `demo-basvuru-acik`, `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Etkinlik, başvuru/seçim, eğitim, hakediş, takım, yarışma, oyun yayını, jüri, sonuç, belge, duyuru, sosyal alan, bütçe ve rapor yönetimi |
 | `demo-instructor@gamejam.invalid` | Eğitmen | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Eğitim oturumları, yoklama ve kişisel hakediş ekranlarını görüntüleme |
 | `demo-jury@gamejam.invalid` | Jüri | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Yarışması süren etkinlikte sabitlenmiş teslim oyununu değerlendirme |
-| `demo-participant@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı, görev/devlog, teslim edilmiş oyun, duyuru/sosyal alan ve arşivde birincilik/katılım belgesi |
-| `demo-participant-2@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Fener Stüdyo takım alanı, teslim bekleyen oyun taslağı ve arşivde ikincilik/katılım belgesi |
-| `demo-participant-3@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı (yarışma) ve arşivde Martı Stüdyo / halk favorisi katılım belgesi |
+| `demo-participant@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı (yarışma), görev/devlog, teslim edilmiş oyun, duyuru/sosyal alan ve arşivde Atölye Kırkiki / Yankı Saati birincilik ve katılım belgesi |
+| `demo-participant-2@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Fener Stüdyo takım alanı (yarışma), teslim bekleyen oyun taslağı ve arşivde Kuzey Pusula / Sessiz Fener ikincilik ve katılım belgesi |
+| `demo-participant-3@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı (yarışma) ve arşivde Katlama Atölyesi / Kâğıt Rota halkın favorisi ve katılım belgesi |
 | `demo-applicant@gamejam.invalid` | Aday (başvurusuz) | `demo-basvuru-acik` | Henüz başvurusu yoktur; açık başvuru formunu doğrudan deneyebilir |
 
 ### Yedekleme ve geri yükleme
