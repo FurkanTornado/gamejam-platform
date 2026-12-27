@@ -83,6 +83,13 @@ test('visitor routes show published events and keep drafts and archives in their
     const visitorResponse = await fetch(baseUrl);
     const visitorPage = await visitorResponse.text();
     assert.equal(visitorResponse.status, 200);
+    assert.equal(visitorResponse.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(visitorResponse.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(visitorResponse.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    assert.match(visitorResponse.headers.get('content-security-policy') ?? '', /frame-src 'self'/);
+    assert.match(visitorResponse.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    const appUrlUsesHttps = /^https:\/\//i.test(process.env.BETTER_AUTH_URL ?? '');
+    assert.equal(Boolean(visitorResponse.headers.get('strict-transport-security')), appUrlUsesHttps);
     assert.match(visitorPage, /<html lang="tr"/);
     assert.match(visitorPage, /gj-color-mode/);
     assert.match(visitorPage, /prefers-color-scheme: dark/);
@@ -144,6 +151,15 @@ test('visitor routes show published events and keep drafts and archives in their
       assert.match(unavailablePage, /href="\/"|\\"href\\":\\"\/\\"/);
       assert.doesNotMatch(unavailablePage, new RegExp(draftName));
     }
+
+    const unavailableApplicantRoute = await fetch(`${baseUrl}/events/bulunmayan-etkinlik/apply`);
+    assert.equal(unavailableApplicantRoute.status, 404, 'participant loading UI must preserve a missing event 404');
+
+    const isolatedGameResponse = await fetch(`${baseUrl}/api/game-content/not-a-version/public/index.html`);
+    const isolatedGamePolicy = isolatedGameResponse.headers.get('content-security-policy') ?? '';
+    assert.match(isolatedGamePolicy, /^sandbox allow-scripts allow-pointer-lock;/);
+    assert.match(isolatedGamePolicy, /frame-ancestors 'self'/);
+    assert.doesNotMatch(isolatedGamePolicy, /frame-ancestors 'none'/);
 
     const countdownSource = await readFile(countdownSourceUrl, 'utf8');
     assert.match(countdownSource, /T00:00:00\+03:00/);

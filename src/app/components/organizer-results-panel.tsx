@@ -489,6 +489,11 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
 
         <hr className={styles.divider} />
         <h3>Oy kayıtları ve kötüye kullanım denetimi</h3>
+        <p className={styles.muted}>
+          {votingData?.votesTruncated
+            ? 'En yeni 500 oy kaydı gösteriliyor; daha eski kayıtlar listede yer almıyor.'
+            : `${(votingData?.votes ?? []).length} oy kaydı gösteriliyor.`}
+        </p>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
@@ -566,6 +571,11 @@ export function OrganizerResultsPanel({ slug }: { slug: string }) {
           <>
             <hr className={styles.divider} />
             <h3>Oy hakkı değişiklik geçmişi</h3>
+            <p className={styles.muted}>
+              {votingData.voteHistoryTruncated
+                ? 'En yeni 200 değişiklik gösteriliyor; daha eski kayıtlar listede yer almıyor.'
+                : `${votingData.voteHistory.length} değişiklik kaydı gösteriliyor.`}
+            </p>
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>

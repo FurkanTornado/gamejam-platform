@@ -613,7 +613,7 @@ export async function getOrganizerCertificatesOverview(principal: AuthenticatedP
        LEFT JOIN user_profiles up ON up.user_id = u.id
        WHERE h.event_id = $1::bigint
        ORDER BY h.id DESC
-       LIMIT 200`,
+       LIMIT 201`,
       [event.id],
     );
 
@@ -625,7 +625,8 @@ export async function getOrganizerCertificatesOverview(principal: AuthenticatedP
       candidates: eligibility.candidates,
       mismatchedAwardCertificates,
       issued: issuedRes.rows,
-      history: historyRes.rows,
+      history: historyRes.rows.slice(0, 200),
+      historyTruncated: historyRes.rows.length > 200,
     };
   } finally {
     client.release();

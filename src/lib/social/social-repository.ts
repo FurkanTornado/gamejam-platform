@@ -114,7 +114,7 @@ export async function listSocialFeed(
     pageSize: number;
     includeHidden?: boolean;
   },
-): Promise<{ posts: SocialPostDto[]; total: number; albums: string[] }> {
+): Promise<{ posts: SocialPostDto[]; total: number; albums: string[]; albumsTruncated: boolean }> {
   const conditions: string[] = ['p.event_id = $1::bigint', 'p.deleted_at IS NULL'];
   const args: unknown[] = [params.eventId];
   let idx = 2;
@@ -160,7 +160,7 @@ export async function listSocialFeed(
      FROM social_posts p
      WHERE ${albumsConditions.join(' AND ')}
      ORDER BY p.album ASC
-     LIMIT 100`,
+     LIMIT 101`,
     [params.eventId],
   );
 
@@ -212,7 +212,11 @@ export async function listSocialFeed(
 
   const postIds = postsRes.rows.map((r) => r.id);
   if (postIds.length === 0) {
-    return { posts: [], total, albums: albumsRes.rows.map((r) => r.album) };
+    return {
+      posts: [], total,
+      albums: albumsRes.rows.slice(0, 100).map((r) => r.album),
+      albumsTruncated: albumsRes.rows.length > 100,
+    };
   }
 
   const [photosRes, userTagsRes, teamTagsRes, commentsRes] = await Promise.all([
@@ -360,5 +364,9 @@ export async function listSocialFeed(
     return dto;
   });
 
-  return { posts, total, albums: albumsRes.rows.map((r) => r.album) };
+  return {
+    posts, total,
+    albums: albumsRes.rows.slice(0, 100).map((r) => r.album),
+    albumsTruncated: albumsRes.rows.length > 100,
+  };
 }

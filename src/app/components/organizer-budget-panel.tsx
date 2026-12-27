@@ -31,6 +31,7 @@ type DashboardData = {
   tasks: OrganizerTaskRecord[];
   summary: BudgetCostSummary;
   history: BudgetHistoryRecord[];
+  historyTruncated?: boolean;
   organizers: { userId: string; name: string }[];
   teams: { id: string; name: string }[];
 };
@@ -1111,6 +1112,11 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
       {tab === 'history' && (
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>Değişiklik geçmişi (değiştirilemez)</h2>
+          <p className={styles.muted}>
+            {data.historyTruncated
+              ? `En yeni 150 değişiklik kaydı gösteriliyor; daha eski kayıtlar listede yer almıyor.`
+              : `${data.history.length} değişiklik kaydı gösteriliyor.`}
+          </p>
           {data.history.length === 0 ? (
             <p className={styles.emptyState}>Henüz değişiklik kaydı yok.</p>
           ) : (

@@ -63,6 +63,7 @@ type Overview = {
     reason: string;
     createdAt: string;
   }>;
+  historyTruncated?: boolean;
 };
 
 const ACTION_TR: Record<string, string> = {
@@ -602,6 +603,11 @@ export function OrganizerJuryPanel({ slug }: { slug: string }) {
       {data.history.length > 0 && (
         <section className={styles.panel}>
           <h2 className={styles.panelTitle}>Değerlendirme geçmişi</h2>
+          <p className={styles.muted}>
+            {data.historyTruncated
+              ? 'En yeni 200 kayıt gösteriliyor; daha eski kayıtlar listede yer almıyor.'
+              : `${data.history.length} değerlendirme geçmişi kaydı gösteriliyor.`}
+          </p>
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead>

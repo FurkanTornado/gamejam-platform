@@ -285,8 +285,10 @@ export async function getOrganizerVotingOverview(principal: AuthenticatedPrincip
         title: g.title,
         voteCount: g.voteCount ?? 0,
       })),
-      votes,
-      voteHistory,
+      votes: votes.rows,
+      votesTruncated: votes.truncated,
+      voteHistory: voteHistory.rows,
+      voteHistoryTruncated: voteHistory.truncated,
     };
   } finally {
     client.release();

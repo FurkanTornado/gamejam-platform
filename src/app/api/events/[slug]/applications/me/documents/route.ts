@@ -14,7 +14,19 @@ export async function POST(request: Request, { params }: RouteParams) {
     const principal = await requireAuthenticatedPrincipal(request.headers);
     const { slug } = await params;
 
-    const formData = await request.formData();
+    const mediaType = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    if (mediaType !== 'multipart/form-data') {
+      throw new AppError('VALIDATION_ERROR', 'Belge yükleme isteği multipart/form-data biçiminde olmalıdır.');
+    }
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new AppError('VALIDATION_ERROR', 'İstek gövdesi geçerli bir form verisi değil.');
+      }
+      throw error;
+    }
     const documentKind = formData.get('documentKind');
     const fileEntry = formData.get('file');
 

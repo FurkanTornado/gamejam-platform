@@ -877,7 +877,7 @@ export async function getOrganizerSocialDashboard(
        LEFT JOIN "user" ru ON ru.id = r.resolved_by
        WHERE r.event_id = $1::bigint
        ORDER BY (r.status = 'open') DESC, r.created_at DESC, r.id DESC
-       LIMIT 100`,
+       LIMIT 101`,
       [event.id],
     ),
     pool.query<{
@@ -901,7 +901,7 @@ export async function getOrganizerSocialDashboard(
        JOIN "user" u ON u.id = h.actor_user_id
        WHERE h.event_id = $1::bigint
        ORDER BY h.created_at DESC, h.id DESC
-       LIMIT 100`,
+       LIMIT 101`,
       [event.id],
     ),
   ]);
@@ -909,8 +909,10 @@ export async function getOrganizerSocialDashboard(
   return {
     event: { id: event.id, slug: event.slug, name: event.name },
     posts: feed.posts,
-    reports: reportsRes.rows,
-    history: historyRes.rows,
+    reports: reportsRes.rows.slice(0, 100),
+    reportsTruncated: reportsRes.rows.length > 100,
+    history: historyRes.rows.slice(0, 100),
+    historyTruncated: historyRes.rows.length > 100,
   };
 }
 

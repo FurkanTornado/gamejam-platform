@@ -14,6 +14,8 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs",
     "db:seed:demo": "node scripts/seed-demo.mjs",
+    "db:backup": "node scripts/backup.mjs",
+    "db:restore": "node scripts/restore.mjs",
     "test:integration": "node --test --test-concurrency=1 tests/*.integration.test.mjs"
   },
   "dependencies": {

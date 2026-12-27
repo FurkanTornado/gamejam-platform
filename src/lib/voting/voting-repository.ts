@@ -201,13 +201,16 @@ export async function listOrganizerVotes(client: DbClient, eventId: string) {
      LEFT JOIN event_game_versions v ON v.id = COALESCE(g.published_version_id, g.pinned_version_id)
      WHERE pv.event_id = $1::bigint
      ORDER BY pv.updated_at DESC, pv.id DESC
-     LIMIT 500`,
+     LIMIT 501`,
     [eventId],
   );
-  return res.rows.map((row) => ({
+  return {
+    rows: res.rows.slice(0, 500).map((row) => ({
     ...row,
     votingBlocked: Boolean(row.votingBlocked),
-  }));
+    })),
+    truncated: res.rows.length > 500,
+  };
 }
 
 export async function listOrganizerVoteHistory(client: DbClient, eventId: string) {
@@ -236,8 +239,8 @@ export async function listOrganizerVoteHistory(client: DbClient, eventId: string
      WHERE h.event_id = $1::bigint
        AND h.action IN ('invalidated', 'reinstated')
      ORDER BY h.id DESC
-     LIMIT 200`,
+     LIMIT 201`,
     [eventId],
   );
-  return res.rows;
+  return { rows: res.rows.slice(0, 200), truncated: res.rows.length > 200 };
 }
