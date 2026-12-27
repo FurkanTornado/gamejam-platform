@@ -8,6 +8,183 @@
   box-shadow: var(--shadow-subtle);
 }
 
+.headerOverlay {
+  position: fixed;
+  inset: 0 0 auto;
+  background: transparent;
+  border-bottom: none;
+  box-shadow: none;
+  color: #fff4da;
+}
+
+.headerOverlay .brand {
+  color: #fff4da;
+}
+
+.headerOverlay .brandMark {
+  background: #f05a32;
+  color: #190d08;
+}
+
+.headerOverlay .brandMuted {
+  color: #b9ad99;
+}
+
+.headerOverlay .navLink {
+  color: rgba(255, 244, 218, 0.82);
+}
+
+.headerOverlay .navLink:hover {
+  color: #fff4da;
+  background: rgba(255, 244, 218, 0.1);
+}
+
+.headerOverlay .navLink[aria-current="page"] {
+  color: #fff4da;
+}
+
+.headerOverlay .navLink[aria-current="page"]::after {
+  background: #f2b84b;
+}
+
+.headerOverlay .accountLink {
+  color: #fff4da;
+}
+
+.headerOverlay .toolBtn {
+  background: rgba(11, 12, 20, 0.55);
+  border-color: rgba(255, 244, 218, 0.24);
+  color: #fff4da;
+}
+
+.headerOverlay .toolBtn:hover {
+  background: rgba(11, 12, 20, 0.78);
+  border-color: rgba(255, 244, 218, 0.45);
+}
+
+.headerOverlay .toolBtn[aria-pressed="true"] {
+  background: rgba(242, 184, 75, 0.2);
+  border-color: #f2b84b;
+  color: #fff4da;
+}
+
+.headerOverlay :focus-visible {
+  outline: 3px solid #f2b84b;
+  outline-offset: 3px;
+}
+
+.headerOverlayMenuOpen {
+  background: #0b0c14;
+}
+
+.headerOverlay .mobileDrawer {
+  background: #0b0c14;
+  border-top: 1px solid rgba(255, 244, 218, 0.16);
+  box-shadow: 0 24px 50px -20px rgba(0, 0, 0, 0.75);
+}
+
+.headerOverlay .mobileNavLink {
+  color: #fff4da;
+}
+
+.headerOverlay .mobileNavLink:hover {
+  background: rgba(255, 244, 218, 0.08);
+}
+
+.headerOverlay .mobileNavLink[aria-current="page"] {
+  background: rgba(242, 184, 75, 0.16);
+  color: #f2b84b;
+}
+
+.headerOverlay .mobileToolsRow {
+  border-top-color: rgba(255, 244, 218, 0.16);
+}
+
+:global(html[data-winner-sade-scrolled="true"]) .headerOverlay {
+  background: #0b0c14;
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay {
+  background: var(--surface-canvas);
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-subtle);
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .brand {
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .brandMark {
+  background: var(--accent-primary);
+  color: var(--accent-ink);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .brandMuted {
+  color: var(--text-muted);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .navLink {
+  color: var(--text-muted);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .navLink:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .navLink[aria-current="page"] {
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .navLink[aria-current="page"]::after {
+  background: var(--accent-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .accountLink {
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .toolBtn {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .toolBtn:hover {
+  background: var(--surface-card);
+  border-color: var(--border-strong);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .toolBtn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .mobileDrawer {
+  background: var(--surface-card);
+  border-top: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-float);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .mobileNavLink {
+  color: var(--text-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .mobileNavLink:hover {
+  background: var(--surface-hover);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .mobileNavLink[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
+:global(html[data-winner-past-stage="true"]) .headerOverlay .mobileToolsRow {
+  border-top-color: var(--border-subtle);
+}
+
 .headerInner {
   display: flex;
   align-items: center;

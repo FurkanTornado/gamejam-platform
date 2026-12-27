@@ -150,13 +150,197 @@ test('visitor routes show published events and keep drafts and archives in their
     const winnerGame = await winnerGameResponse.text();
     assert.equal(winnerGameResponse.status, 200);
     assert.match(winnerGame, /Dönemin Birincisi/);
-    assert.match(winnerGame, /Hareketi durdur/);
+    assert.match(winnerGame, /Jürinin saati/);
+    assert.match(winnerGame, /Kule yeniden çalışıyor\./);
+    assert.match(winnerGame, /<canvas[^>]*aria-hidden="true"/);
+    assert.match(winnerGame, /Hareketleri azalt veya aç|Hareketleri azalt/);
     assert.match(winnerGame, /aria-current="page"[^>]*href="\/winner"/);
-    assert.ok((winnerGame.match(/class="[^"]*confetti/g) ?? []).length >= 70);
+    assert.match(winnerGame, /96,00/);
+    assert.match(winnerGame, /Özgünlük 97,00/);
+    assert.match(winnerGame, /Oynanış 95,50/);
+    assert.match(winnerGame, /Sunum 95,50/);
+    assert.match(winnerGame, /Atölye Kırkiki · Demo Game Jam \d{4}<\/p>/);
+    assert.doesNotMatch(winnerGame, /Atölye Kırkiki · Demo Game Jam \d{4} Arşivi/);
+    assert.match(winnerGame, /href="\/games\/demo-yanki-saati\/play"/);
+    assert.match(winnerGame, /href="\/events\/demo-game-jam-arsiv\/results"/);
+    assert.match(winnerGame, /href="\/games"/);
+    assert.doesNotMatch(winnerGame, /http:\/\/localhost/);
+    assert.match(winnerGame, /Oyun ve oynanış/);
+    assert.match(winnerGame, /Ekran görüntüleri/);
+    assert.match(winnerGame, /Takım ve katkılar/);
+    assert.match(winnerGame, /\/public\/download/);
+    assert.match(winnerGame, /<footer/);
+    assert.equal((winnerGame.match(/<h1(?:\s|>)/g) ?? []).length, 1, 'winner page renders exactly one h1');
+    assert.equal((winnerGame.match(/<main(?:\s|>)/g) ?? []).length, 1, 'winner page renders exactly one main');
+    assert.doesNotMatch(winnerGame, /Hareketi durdur/);
     const secondDemoResponse = await fetch(`${baseUrl}/games/demo-sessiz-fener`);
     const secondDemo = await secondDemoResponse.text();
     assert.equal(secondDemoResponse.status, 200);
-    assert.doesNotMatch(secondDemo, /Dönemin Birincisi|class="[^"]*confetti/);
+    assert.doesNotMatch(secondDemo, /Dönemin Birincisi|Jürinin saati|class="[^"]*confetti/);
+
+    // Verify fallback to legacy GameWinnerShowcase when another game wins or rubric has != 3 criteria.
+    {
+      const origSnap = await pool.query(
+        `SELECT s.id::text AS id, s.event_id::text AS "eventId", s.snapshot_number AS "snapshotNumber",
+                s.results, s.awards, s.peoples_choice_summary AS "peoplesChoiceSummary", s.rubric_snapshot AS "rubricSnapshot"
+         FROM event_result_snapshots s
+         JOIN events e ON e.id = s.event_id
+         WHERE e.slug = 'demo-game-jam-arsiv' AND s.status = 'published'
+         ORDER BY s.snapshot_number DESC
+         LIMIT 1`,
+      );
+      assert.equal(origSnap.rowCount, 1);
+      const snap = origSnap.rows[0];
+      const maxNumRes = await pool.query(
+        `SELECT COALESCE(MAX(snapshot_number), 0)::int AS "maxNum" FROM event_result_snapshots WHERE event_id = $1::bigint`,
+        [snap.eventId],
+      );
+      const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const tempEventSlug = `sentetik-eski-kazanan-${uniqueSuffix}`;
+      const tempEventRes = await pool.query(
+        `INSERT INTO events (slug, name, event_year, description, event_date, status, settings)
+         SELECT $1, $2, event_year, description, event_date,
+                'archived', jsonb_set(settings, '{visibility,public}', 'true'::jsonb)
+         FROM events WHERE slug = 'demo-game-jam-arsiv'
+         RETURNING id::text AS id`,
+        [tempEventSlug, `Sentetik Eski Kazanan ${uniqueSuffix}`],
+      );
+      const tempEventId = tempEventRes.rows[0].id;
+      const tempGameSlug = `sentetik-ikinci-kazanan-${uniqueSuffix}`;
+      const tempGameRes = await pool.query(
+        `INSERT INTO event_games (event_id, slug, is_demo)
+         VALUES ($1::bigint, $2, true)
+         RETURNING id::text AS id`,
+        [tempEventId, tempGameSlug],
+      );
+      const tempGameId = tempGameRes.rows[0].id;
+      const tempVerRes = await pool.query(
+        `INSERT INTO event_game_versions (event_id, game_id, version_number, submitted_by, submission_key, snapshot)
+         VALUES ($1::bigint, $2::bigint, 1, 'demo-account-organizer', $3, $4::jsonb)
+         RETURNING id::text AS id`,
+        [
+          tempEventId,
+          tempGameId,
+          `sentetik-eski-kazanan-${uniqueSuffix}-v1`,
+          JSON.stringify({ title: 'Sentetik İkinci Oyun', shortDescription: 'Eski kazanan görünümü kontrolü.', members: [] }),
+        ],
+      );
+      await pool.query(
+        `UPDATE event_games SET published_version_id = $2::bigint, published_at = clock_timestamp() WHERE id = $1::bigint`,
+        [tempGameId, tempVerRes.rows[0].id],
+      );
+      const tempResults = [
+        {
+          gameId: tempGameId,
+          slug: tempGameSlug,
+          title: 'Sentetik İkinci Oyun',
+          versionId: tempVerRes.rows[0].id,
+          versionNumber: 1,
+          teamId: null,
+          teamName: 'Sentetik Takım',
+          members: [],
+          score: '92.00',
+          criterionAverages: { originality: '92.00', gameplay: '92.00', presentation: '92.00' },
+          rank: 1,
+          tied: false,
+          evaluationCount: 1,
+        },
+      ];
+      const tempAwards = [
+        {
+          categoryKey: 'rank-1',
+          categoryLabel: 'Birincilik',
+          kind: 'rank',
+          gameId: tempGameId,
+          gameSlug: tempGameSlug,
+          gameTitle: 'Sentetik İkinci Oyun',
+          teamName: 'Sentetik Takım',
+          reason: 'Sentetik test.',
+          rank: 1,
+        },
+      ];
+      try {
+        await pool.query(
+          `INSERT INTO event_result_snapshots (
+             event_id, snapshot_number, status, results, awards, peoples_choice_summary,
+             rubric_snapshot, finalized_by, publish_at, published_by, published_at
+           ) VALUES (
+             $1::bigint, 1, 'published', $2::jsonb, $3::jsonb, '[]'::jsonb,
+             $4::jsonb, 'demo-account-organizer', clock_timestamp(),
+             'demo-account-organizer', clock_timestamp()
+           )`,
+          [tempEventId, JSON.stringify(tempResults), JSON.stringify(tempAwards), JSON.stringify(snap.rubricSnapshot)],
+        );
+        const otherWinnerHtml = await (await fetch(`${baseUrl}/games/${tempGameSlug}`)).text();
+        assert.match(otherWinnerHtml, /Dönemin Birincisi/);
+        assert.match(otherWinnerHtml, /Hareketi durdur/);
+        assert.ok((otherWinnerHtml.match(/class="[^"]*confetti/g) ?? []).length >= 70);
+        assert.doesNotMatch(otherWinnerHtml, /Jürinin saati/);
+      } finally {
+        await pool.query(`UPDATE event_games SET published_version_id = NULL, published_at = NULL WHERE id = $1::bigint`, [tempGameId]);
+        await pool.query(
+          `UPDATE events SET status = 'draft', settings = jsonb_set(settings, '{visibility,public}', 'false'::jsonb) WHERE id = $1::bigint`,
+          [tempEventId],
+        );
+      }
+
+      // Verify future-scheduled and revoked snapshots leak zero winner info on HTML and RSC.
+      assert.ok(maxNumRes.rows[0].maxNum >= 1);
+      const hiddenYankiEvent = await pool.query(
+        `SELECT id::text AS id FROM events WHERE slug = 'demo-game-jam-arsiv'`,
+      );
+      const archiveEventId = hiddenYankiEvent.rows[0].id;
+      const clientForHide = await pool.connect();
+      try {
+        await clientForHide.query(`ALTER TABLE event_result_snapshots DISABLE TRIGGER USER`);
+        await clientForHide.query(
+          `UPDATE event_result_snapshots SET publish_at = clock_timestamp() + interval '1 day' WHERE id = $1::bigint`,
+          [snap.id],
+        );
+        const futureGameHtml = await (await fetch(`${baseUrl}/games/demo-yanki-saati`)).text();
+        const futureGameRsc = await (await fetch(`${baseUrl}/games/demo-yanki-saati`, { headers: { RSC: '1' } })).text();
+        assert.doesNotMatch(futureGameHtml, /Dönemin Birincisi|Jürinin saati|Kule yeniden çalışıyor|96,00/);
+        assert.doesNotMatch(futureGameRsc, /Dönemin Birincisi|Jürinin saati|Kule yeniden çalışıyor|96,00/);
+
+        await clientForHide.query(
+          `UPDATE event_result_snapshots
+           SET status = 'revoked', revoked_by = 'demo-account-organizer', revoked_at = clock_timestamp(),
+               revoke_reason = 'Sentetik gizlilik kontrolü', publish_at = clock_timestamp() - interval '1 day'
+           WHERE id = $1::bigint`,
+          [snap.id],
+        );
+        const revokedGameHtml = await (await fetch(`${baseUrl}/games/demo-yanki-saati`)).text();
+        const revokedGameRsc = await (await fetch(`${baseUrl}/games/demo-yanki-saati`, { headers: { RSC: '1' } })).text();
+        assert.doesNotMatch(revokedGameHtml, /Dönemin Birincisi|Jürinin saati|Kule yeniden çalışıyor|96,00/);
+        assert.doesNotMatch(revokedGameRsc, /Dönemin Birincisi|Jürinin saati|Kule yeniden çalışıyor|96,00/);
+
+        // Verify 2-criterion rubric falls back to legacy GameWinnerShowcase.
+        const twoCriteria = snap.rubricSnapshot.slice(0, 2);
+        await clientForHide.query(
+          `UPDATE event_result_snapshots
+           SET status = 'published', revoked_by = NULL, revoked_at = NULL, revoke_reason = '',
+               rubric_snapshot = $2::jsonb
+           WHERE id = $1::bigint`,
+          [snap.id, JSON.stringify(twoCriteria)],
+        );
+        const twoCritHtml = await (await fetch(`${baseUrl}/games/demo-yanki-saati`)).text();
+        assert.match(twoCritHtml, /Dönemin Birincisi/);
+        assert.match(twoCritHtml, /Hareketi durdur/);
+        assert.ok((twoCritHtml.match(/class="[^"]*confetti/g) ?? []).length >= 70);
+        assert.doesNotMatch(twoCritHtml, /Jürinin saati/);
+      } finally {
+        await clientForHide.query(
+          `UPDATE event_result_snapshots
+           SET status = 'published', revoked_by = NULL, revoked_at = NULL, revoke_reason = '',
+               publish_at = clock_timestamp() - interval '1 day', rubric_snapshot = $2::jsonb
+           WHERE id = $1::bigint`,
+          [snap.id, JSON.stringify(snap.rubricSnapshot)],
+        );
+        await clientForHide.query(`ALTER TABLE event_result_snapshots ENABLE TRIGGER USER`);
+        clientForHide.release();
+      }
+      assert.ok(archiveEventId);
+    }
 
     const submitVisitor = await fetch(`${baseUrl}/submit`);
     const submitVisitorPage = await submitVisitor.text();

@@ -1524,6 +1524,7 @@ export async function getPublicResultsForEvent(slug: string, principal: Authenti
 export type PublishedWinnerInfo = {
   eventName: string;
   eventSlug: string;
+  teamName: string;
   rank: number;
   tied: boolean;
   score: string;
@@ -1644,6 +1645,7 @@ export async function getPublishedWinnerForGameSlug(gameSlug: string): Promise<P
   return {
     eventName: row.eventName,
     eventSlug: row.eventSlug,
+    teamName: entry.teamName,
     rank: 1,
     tied: entry.tied,
     score: entry.score,

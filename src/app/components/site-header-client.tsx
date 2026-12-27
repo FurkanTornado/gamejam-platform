@@ -10,10 +10,12 @@ export function SiteHeaderClient({
   authenticated,
   winnerHref,
   winnerPage = false,
+  winnerOverlay = false,
 }: {
   authenticated: boolean;
   winnerHref: string | null;
   winnerPage?: boolean;
+  winnerOverlay?: boolean;
 }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -52,7 +54,9 @@ export function SiteHeaderClient({
       <a className="skip-link" href="#icerik">
         İçeriğe atla
       </a>
-      <header className={styles.header}>
+      <header
+        className={`${styles.header} ${winnerOverlay ? styles.headerOverlay : ''} ${winnerOverlay && menuOpen ? styles.headerOverlayMenuOpen : ''}`}
+      >
         <div className={`container ${styles.headerInner}`}>
           <Link className={styles.brand} href="/" aria-label="Game Jam Platform ana sayfa">
             <span className={styles.brandMark} aria-hidden="true">GJ</span>

@@ -3,7 +3,13 @@ import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { getLatestPublishedWinnerDestination } from '@/lib/jury/jury-service';
 import { SiteHeaderClient } from '@/app/components/site-header-client';
 
-export async function SiteHeader({ winnerPage = false }: { winnerPage?: boolean } = {}) {
+export async function SiteHeader({
+  winnerPage = false,
+  winnerOverlay = false,
+}: {
+  winnerPage?: boolean;
+  winnerOverlay?: boolean;
+} = {}) {
   let authenticated = false;
   let winnerHref: string | null = null;
 
@@ -24,6 +30,7 @@ export async function SiteHeader({ winnerPage = false }: { winnerPage?: boolean 
       authenticated={authenticated}
       winnerHref={winnerHref}
       winnerPage={winnerPage}
+      winnerOverlay={winnerOverlay}
     />
   );
 }
