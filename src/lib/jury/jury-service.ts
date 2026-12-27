@@ -1571,6 +1571,27 @@ export async function getLatestPublishedWinnerDestination(): Promise<string | nu
     : `/events/${encodeURIComponent(row.eventSlug)}/results`;
 }
 
+/** Returns every rank-one game from the latest public result that is visible now. */
+export async function getLatestPublishedWinnerGameSlugs(): Promise<string[]> {
+  const result = await getDatabasePool().query<{ results: SnapshotGameResult[] }>(
+    `SELECT s.results
+     FROM event_result_snapshots s
+     JOIN events e ON e.id = s.event_id
+     WHERE e.status IN ('published', 'archived')
+       AND COALESCE(e.settings #>> '{visibility,public}', 'false') = 'true'
+       AND s.status = 'published'
+       AND s.publish_at IS NOT NULL
+       AND s.publish_at <= clock_timestamp()
+     ORDER BY s.publish_at DESC, s.snapshot_number DESC, e.id DESC
+     LIMIT 1`,
+  );
+  return [...new Set(
+    (result.rows[0]?.results ?? [])
+      .filter((game) => game.rank === 1 && typeof game.slug === 'string')
+      .map((game) => game.slug),
+  )];
+}
+
 /**
  * Returns winner showcase metadata ONLY when the event's visible published
  * snapshot places this game at rank 1. Before publish_at, always returns null
