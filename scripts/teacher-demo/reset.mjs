@@ -5,10 +5,10 @@ import path from 'node:path';
 import { Client } from 'pg';
 import { generatedName } from './config.mjs';
 import { assertGeneratedDatabaseName } from './config-policy.mjs';
+import { istanbulDate } from './schedule.mjs';
 
 const PREPARED_FILE = 'teacher-reset-prepared.json';
 const JOURNAL_FILE = 'teacher-reset-journal.json';
-const PREPARED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SNAPSHOT_VERSION = 2;
 const seedProcesses = new Set();
 
@@ -141,6 +141,7 @@ async function validateRoot(config) {
 
 export async function prepareSnapshot(config) {
   await validateRoot(config);
+  const seededAt = Date.now();
   const id = id20();
   const databaseName = generatedName('stage', id);
   const stageRoot = safeChild(config.storageRoot, `reset-stage-${id}`);
@@ -149,7 +150,7 @@ export async function prepareSnapshot(config) {
     games: path.join(stageRoot, 'games'),
     social: path.join(stageRoot, 'social'),
   };
-  const snapshot = { id, databaseName, stageRoot, stageStorage };
+  const snapshot = { id, databaseName, stageRoot, stageStorage, seededAt };
   try {
     await mkdir(stageRoot, { mode: 0o700 });
     await Promise.all(Object.values(stageStorage).map((folder) => mkdir(folder, { mode: 0o700 })));
@@ -160,7 +161,7 @@ export async function prepareSnapshot(config) {
     await runSeedStep(config, snapshot, 'scripts/seed.mjs');
     await runSeedStep(config, snapshot, 'scripts/seed-demo.mjs');
     await publishTeacherVoteStarter(config, snapshot);
-    const marker = { version: SNAPSHOT_VERSION, id, databaseName, stageRoot, createdAt: Date.now() };
+    const marker = { version: SNAPSHOT_VERSION, id, databaseName, stageRoot, createdAt: seededAt };
     await writePrivateJson(config, PREPARED_FILE, marker);
     return snapshot;
   } catch (error) {
@@ -182,7 +183,8 @@ export async function readPreparedSnapshot(config) {
   const stageRoot = safeChild(config.storageRoot, `reset-stage-${marker.id}`);
   const stageStorage = { documents: path.join(stageRoot, 'documents'), games: path.join(stageRoot, 'games'), social: path.join(stageRoot, 'social') };
   if (!(await databaseExists(config, marker.databaseName))) return null;
-  if (marker.version !== SNAPSHOT_VERSION || !Number.isFinite(marker.createdAt) || Date.now() - marker.createdAt > PREPARED_MAX_AGE_MS) {
+  // Demo tarihleri kurulduğu güne göredir; dünden kalan kopya kullanılmaz.
+  if (marker.version !== SNAPSHOT_VERSION || !Number.isFinite(marker.createdAt) || istanbulDate(marker.createdAt) !== istanbulDate()) {
     await dropGeneratedDatabase(config, marker.databaseName);
     await rm(stageRoot, { recursive: true, force: true });
     await rm(preparedPath, { force: true });
@@ -192,7 +194,7 @@ export async function readPreparedSnapshot(config) {
     const info = await lstat(folder);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Hazır kopya klasörlerinden biri güvenli değil.');
   }
-  return { id: marker.id, databaseName: marker.databaseName, stageRoot, stageStorage };
+  return { id: marker.id, databaseName: marker.databaseName, stageRoot, stageStorage, seededAt: marker.createdAt };
 }
 
 export async function cleanOrphanSnapshots(config, keepId = null) {
@@ -210,6 +212,15 @@ async function dropGeneratedDatabase(config, name) {
   await withAdmin(config, async (client) => {
     await client.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)}`);
   });
+}
+
+/** A killed Next.js process may leave connections behind; renaming needs none. */
+async function closeOwnConnections(config, names) {
+  await withAdmin(config, async (client) => client.query(
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+     WHERE datname = ANY($1::text[]) AND usename = current_user AND pid <> pg_backend_pid()`,
+    [names],
+  ));
 }
 
 async function writeJournal(config, journal) {
@@ -256,6 +267,7 @@ async function finishJournal(config, journal) {
   const targetExists = await databaseExists(config, config.databaseName);
   const oldExists = await databaseExists(config, journal.oldDatabase);
   if (stageExists) {
+    await closeOwnConnections(config, [journal.stageDatabase, config.databaseName]);
     if (targetExists && !oldExists) {
       await withAdmin(config, async (client) => client.query(
         `ALTER DATABASE ${quoteIdentifier(config.databaseName)} RENAME TO ${quoteIdentifier(journal.oldDatabase)}`,
@@ -290,6 +302,8 @@ export async function recoverInterruptedReset(config) {
 }
 
 export async function installSnapshot(config, snapshot) {
+  // Kopya yoksa ad değişimi atlanır ve eski veri kalırdı; başlamadan dur.
+  if (!(await databaseExists(config, snapshot.databaseName))) throw new Error('Temiz kopyanın veritabanı bulunamadı.');
   const journal = {
     id: snapshot.id,
     stageDatabase: snapshot.databaseName,
@@ -328,8 +342,7 @@ export async function prepareAndInstallInitial(config) {
   await installSnapshot(config, snapshot);
 }
 
-export async function resetDatabaseAndFiles(config, pauseNext, resumeNext, preparedSnapshot = null) {
-  const snapshot = preparedSnapshot ?? await readPreparedSnapshot(config) ?? await prepareSnapshot(config);
+export async function resetDatabaseAndFiles(config, pauseNext, resumeNext, snapshot) {
   const startedAt = Date.now();
   await pauseNext();
   try {

@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
 import { makePasswordHash, signCookiePayload, verifyCookiePayload, verifyPassword } from '../scripts/teacher-demo/password.mjs';
-import { resolveGateSessionCookie } from '../scripts/teacher-demo/gate-policy.mjs';
+import { isSandboxedGameRequest, resolveGateSessionCookie, resolveRequestOrigin } from '../scripts/teacher-demo/gate-policy.mjs';
 import { assertGeneratedDatabaseName, isGeneratedDatabaseName } from '../scripts/teacher-demo/config-policy.mjs';
-import { gameSessionExpired, idleResetDue, nextIstanbulFour, IDLE_LIMIT_MS, SESSION_LIMIT_MS } from '../scripts/teacher-demo/schedule.mjs';
+import { doorSessionExpired, gameOnlyLimitReached, GAME_ONLY_LIMIT_MS, idleResetDue, istanbulDate, nextIstanbulFour, IDLE_LIMIT_MS, SESSION_LIMIT_MS } from '../scripts/teacher-demo/schedule.mjs';
 import { resolveSyntheticScanAdapter } from '../src/lib/demo/synthetic-scan-policy.mjs';
 
 function minimalHtml5Zip() {
@@ -71,12 +71,45 @@ test('reset deletion accepts only generated database names', () => {
   }
 });
 
-test('idle and Istanbul 04:00 reset timing and two-hour game session limit', () => {
+test('the door answers only its configured public address and local names only in a local setup', () => {
+  const site = 'https://hoca.example.test';
+  assert.equal(resolveRequestOrigin('hoca.example.test', site, 3100), site);
+  assert.equal(resolveRequestOrigin('HOCA.example.test', site, 3100), site);
+  for (const host of ['other.example.test', 'hoca.example.test.attacker.invalid', 'localhost:3100', '127.0.0.1:3100', '', undefined]) {
+    assert.equal(resolveRequestOrigin(host, site, 3100), null, String(host));
+  }
+  const local = 'http://127.0.0.1:3100';
+  assert.equal(resolveRequestOrigin('localhost:3100', local, 3100), 'http://localhost:3100');
+  assert.equal(resolveRequestOrigin('localhost:3101', local, 3100), null);
+  assert.equal(resolveRequestOrigin('hoca.example.test', local, 3100), null);
+});
+
+test('only plain game file addresses may pass the door without its cookie', () => {
+  assert.equal(isSandboxedGameRequest('GET', '/api/game-content/demo-yanki-saati.v1/public/game.js'), true);
+  assert.equal(isSandboxedGameRequest('HEAD', '/api/game-content/12/public/ses%20dosyasi.ogg'), true);
+  for (const [method, target] of [
+    ['POST', '/api/game-content/12/public/game.js'],
+    ['GET', '/api/me'],
+    ['GET', '/api/game-content'],
+    ['GET', '/api/game-content/../me'],
+    ['GET', '/api/game-content/12/%2e%2e/%2e%2e/me'],
+    ['GET', '/api/game-content/12/..%2f..%2fme'],
+    ['GET', '/api/game-content/12/x\\..\\..\\me'],
+    ['GET', '//api/game-content/12/public/game.js'],
+    ['GET', '/api/game-content/12//me'],
+  ]) assert.equal(isSandboxedGameRequest(method, target), false, `${method} ${target}`);
+});
+
+test('idle and Istanbul 04:00 reset timing, session lifetime and game-only limit', () => {
   const now = Date.parse('2026-12-31T01:00:00.000Z');
   assert.equal(idleResetDue(now - IDLE_LIMIT_MS + 1, now), false);
   assert.equal(idleResetDue(now - IDLE_LIMIT_MS, now), true);
-  assert.equal(gameSessionExpired(now - SESSION_LIMIT_MS + 1, now), false);
-  assert.equal(gameSessionExpired(now - SESSION_LIMIT_MS, now), true);
+  assert.equal(doorSessionExpired(now - SESSION_LIMIT_MS + 1, now), false);
+  assert.equal(doorSessionExpired(now - SESSION_LIMIT_MS, now), true);
+  assert.equal(gameOnlyLimitReached(now - GAME_ONLY_LIMIT_MS + 1, now), false);
+  assert.equal(gameOnlyLimitReached(now - GAME_ONLY_LIMIT_MS, now), true);
+  assert.equal(istanbulDate(Date.parse('2026-12-31T20:59:00.000Z')), '2026-12-31');
+  assert.equal(istanbulDate(Date.parse('2026-12-31T21:00:00.000Z')), '2027-01-01');
   assert.equal(nextIstanbulFour(new Date('2026-12-31T00:59:00.000Z')).toISOString(), '2026-12-31T01:00:00.000Z');
   assert.equal(nextIstanbulFour(new Date('2026-12-31T01:00:01.000Z')).toISOString(), '2027-01-01T01:00:00.000Z');
 });
@@ -218,6 +251,10 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
           method, redirect: 'manual', headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
           body: method === 'POST' ? '{}' : undefined,
         });
+        if (method === 'GET' && route.startsWith('/api/game-content/')) {
+          assert.ok(response.status >= 400, `unknown game file must stay closed: ${route}`);
+          continue;
+        }
         assert.equal(response.status, 401, `${method} API route escaped the door: ${route}`);
       }
     }
@@ -253,6 +290,17 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
     const messages = (await json(inbox)).messages;
     assert.ok(Array.isArray(messages));
     assert.ok(messages.every((message) => !Object.hasOwn(message, 'recipientEmail')));
+  });
+
+  await t.test('a sandboxed game loads its files without cookies, unpublished versions stay closed', async () => {
+    const file = '/api/game-content/demo-yanki-saati.v1/public/game.js';
+    const asset = await fetch(new URL(file, baseUrl), { headers: { Origin: 'null' } });
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('access-control-allow-origin'), '*');
+    for (const closed of ['/api/game-content/999999/public/index.html', '/api/game-content/1/preview/index.html']) {
+      assert.ok((await fetch(new URL(closed, baseUrl), { redirect: 'manual' })).status >= 400, closed);
+    }
+    assert.equal((await fetch(new URL('/api/me', baseUrl), { redirect: 'manual' })).status, 401);
   });
 
   await t.test('email/password entry and forged origins stay closed', async () => {
@@ -545,7 +593,7 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
   const databaseUrl = process.env.DEMO_TEACHER_TEST_DATABASE_URL;
   const storageRoot = process.env.DEMO_TEACHER_TEST_STORAGE_ROOT;
   if (databaseUrl && storageRoot) {
-    await t.test('manual reset swaps clean database and folders, then invalidates both sessions', async () => {
+    await t.test('manual reset swaps clean database and folders, ends role sessions and keeps the door open', async () => {
       const { Client } = await import('pg');
       const fs = await import('node:fs/promises');
       const unrelatedDatabase = `gamejam_teacher_unrelated_${Date.now().toString(36).padStart(20, '0').slice(-20)}`;
@@ -588,8 +636,9 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
       assert.equal(ready, true, 'reset did not restore the teacher service');
       assert.ok(Number.isFinite(readyHealth?.durationMs));
       assert.ok(readyHealth.durationMs < 15_000, `prepared reset took ${readyHealth.durationMs} ms`);
-      assert.equal(jar.has('gamejam_hoca') || jar.has('__Host-gamejam_hoca'), false);
+      assert.equal((await call('/hoca')).status, 200, 'the teacher who pressed reset does not type the password again');
       assert.equal((await call('/api/me')).status, 401);
+      assert.equal((await fetch(new URL('/api/me', baseUrl))).status, 401);
       const fresh = new Client({ connectionString: databaseUrl });
       await fresh.connect();
       const restored = await fresh.query("SELECT description FROM events WHERE slug='demo-basvuru-acik'");

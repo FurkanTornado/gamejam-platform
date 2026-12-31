@@ -15,7 +15,7 @@ const nextConfig = {
   distDir: process.env.GAMEJAM_NEXT_DIST_DIR || '.next',
   serverExternalPackages: ['pdfkit'],
   experimental: {
-    proxyClientMaxBodySize: process.env.DEMO_TEACHER_MODE?.trim() === 'true' ? '220mb' : '12mb',
+    proxyClientMaxBodySize: '12mb',
   },
   outputFileTracingIncludes: {
     '/api/certificates/*/pdf': ['./src/lib/certificates/fonts/**/*'],

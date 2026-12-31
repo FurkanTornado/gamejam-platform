@@ -10,6 +10,16 @@ function booleanSetting(name, fallback = false) {
   throw new Error(`${name} yalnız true veya false olabilir.`);
 }
 
+function readPublicOrigin() {
+  let url;
+  try { url = new URL(process.env.BETTER_AUTH_URL?.trim() || ''); } catch {
+    throw new Error('BETTER_AUTH_URL hoca sitesinin tam adresi olmalıdır.');
+  }
+  const local = url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !local) throw new Error('Hoca sitesi yerel deneme dışında HTTPS adresi kullanmalıdır.');
+  return url.origin;
+}
+
 export function readTeacherConfig() {
   const teacher = booleanSetting('DEMO_TEACHER_MODE');
   const readOnly = booleanSetting('DEMO_READ_ONLY');
@@ -65,7 +75,10 @@ export function readTeacherConfig() {
     passwordHash,
     port,
     upstreamPort,
+    // Next.js alt süreci her zaman yalnız bu bilgisayarın içinden erişilir.
     host: '127.0.0.1',
+    listenHost: process.env.DEMO_TEACHER_HOST?.trim() || '127.0.0.1',
+    publicOrigin: readPublicOrigin(),
     storageRoot,
     storage,
     databaseUrl: dbUrl,

@@ -86,7 +86,9 @@ Rol tüm public tabloları okuyabilir. Yazma ayrıcalığı yalnız `"session"` 
 
 Hoca demosu, herkese açık salt okunur siteden ayrı bir Next.js sürecidir. `DEMO_TEACHER_MODE=true` hoca kapısını açar. `DEMO_READ_ONLY=true` ile birlikte başlatılamaz; iki ayarın değeri yalnız `true` veya `false` olabilir. Ayarlar boş/atanmamışsa iki mod da kapalıdır.
 
-Kapı `http://127.0.0.1:3100` üzerinde dinler. `DEMO_TEACHER_PORT` portu değiştirir. Next.js alt süreci varsayılan `127.0.0.1:3101` üzerinde dinler (`DEMO_TEACHER_UPSTREAM_PORT`); kapı olmadan yapılan isteği reddeder. Sağlık kontrolü `http://127.0.0.1:3100/healthz` adresindedir: hazırken `200`, sıfırlama sürerken `503` döner. Hoca kapısı dışarıya açılmaz. Yerel tarayıcıda `localhost` da kullanılabilir. HTTPS/ters vekil, Caddy, tünel ve sunucu kurulumu bu yerel projenin kapsamı dışındadır.
+Kapı varsayılan olarak `127.0.0.1:3100` üzerinde dinler; `DEMO_TEACHER_HOST` ve `DEMO_TEACHER_PORT` değiştirir. Container içinde, ters vekilin ulaşabilmesi için `DEMO_TEACHER_HOST=0.0.0.0` verin ve portu internete açmayın. Next.js alt süreci her zaman yalnız `127.0.0.1:3101` üzerinde dinler (`DEMO_TEACHER_UPSTREAM_PORT`) ve kapıdan gelmeyen isteği reddeder. Sağlık kontrolü `/healthz` adresindedir: site çalışırken `200`, sıfırlama sürerken `503` döner.
+
+`BETTER_AUTH_URL` hoca sitesinin ziyaretçinin gördüğü tam adresidir (ör. `https://hoca.example.com`). Kapı yalnız bu adrese gelen istekleri kabul eder; ters vekil `Host` başlığını değiştirmeden iletmelidir. Adres yerel denemede `http://127.0.0.1:3100` olabilir, bunun dışında HTTPS olmalıdır.
 
 Hoca için ayrı bir PostgreSQL rolü ve veritabanı kullanın. Rol süper kullanıcı olmamalı, başka bir role üye olmamalıdır. Hedef veritabanının sahibi olmalı; ek küme düzeyi izni yalnız `CREATEDB` olmalıdır. Bu izin temiz veritabanı kopyaları oluşturup ad değişimiyle yerleştirmek için gerekir. `DATABASE_URL` çalışma sürecinde de bu role bağlanır. Veritabanı adı `gamejam_teacher_` ile başlamalıdır. Başlatma betiği hedef veritabanı yoksa oluşturur; migration, temel seed ve demo seed'i çalıştırır.
 
@@ -123,16 +125,16 @@ SOCIAL_SCANNER_ADAPTER=synthetic_dev
 
 Özel kök ve alt klasörleri hoca demosuna ait olmalı, depo dışındaki kalıcı diskte tutulmalı ve süreç kullanıcısı tarafından yazılabilmelidir. Hoca modunda `synthetic_dev` üretim yasağını değiştirmez; ortak tarama politikası yalnız `DEMO_TEACHER_MODE=true` olduğunda `teacher_demo_synthetic` deneme taramasını seçer. Belge, oyun, sosyal görsel ve sponsor logosu yükleme alanlarında **“Gerçek virüs taraması yapılmaz.”** görünür. ZIP, tür, imza, boyut ve kota sınırları korunur.
 
-Üretim derlemesinde `DEMO_TEACHER_MODE=true` verin; Next.js istek üst sınırı 220 MB olur ve uygulamanın en çok 200 MB oyun ZIP'i çalışabilir. Kapı dosyayı akış halinde aktarır. Cloudflare varsa tek istek sınırı 100 MB olduğundan kullanıcıya bu boyutu aşan dosyayı yüklemeden önce küçültmesi gerektiği söylenir.
+Derleme herkese açık siteyle aynıdır; aynı derleme çalışma anındaki ayara göre davranır. Kapı oyun dosyasını akış halinde aktarır. Cloudflare varsa tek istek sınırı 100 MB olduğundan kullanıcıya bu boyutu aşan dosyayı yüklemeden önce küçültmesi gerektiği söylenir.
 
 ```sh
-DEMO_TEACHER_MODE=true npm exec --yes -- pnpm@10.34.10 build
+npm exec --yes -- pnpm@10.34.10 build
 node scripts/start-teacher-demo.mjs
 ```
 
-Kapı parolası, rol seçimi ve sıfırlama istekleri Origin denetiminden geçer. Kapı çerezi `HttpOnly`, `Secure`, `SameSite=Lax` ve `Domain` olmadan yazılır; parola özeti değişince eski çerez geçersiz olur. Deneme sınırı adres başına 15 dakikada 10, tüm adresler toplamında 200'dür. `DEMO_CLIENT_IP_HEADER` boşsa kapı doğrudan bağlantı adresini kullanır. Yalnız güvenilir yerel ön katman doğrulayıp bu adı gönderiyorsa başka bir başlık ayarlayın; `X-Forwarded-*` ve `X-Real-IP` kullanılmaz.
+Kapı parolası, rol seçimi ve sıfırlama istekleri Origin denetiminden geçer. Kapı çerezi `HttpOnly`, `Secure`, `SameSite=Lax` ve `Domain` olmadan yazılır; parola özeti değişince eski çerez geçersiz olur. Deneme sınırı adres başına 15 dakikada 10, tüm adresler toplamında 200'dür. `DEMO_CLIENT_IP_HEADER` boşsa kapı doğrudan bağlantı adresini kullanır. Yalnız güvenilir ön katman bu başlığı kendisi yazıyorsa adını ayarlayın (Cloudflare Tunnel için `cf-connecting-ip`); `X-Forwarded-*` ve `X-Real-IP` kullanılmaz.
 
-Hoca verisi 30 dakika işlem olmayınca veya Türkiye saatiyle 04.00'te önceki 30 dakika boşsa ilk hâline döner. Üstteki **Demoyu sıfırla** düğmesi onaydan sonra aynı işlemi hemen başlatır. Kapı temiz veritabanı ve klasör kopyasını önceden hazırlar; Next.js'i durdurup kopyaları ancak hepsi hazır olduğunda değiştirir. Başlangıç verisinde, katılımcının oy verme akışını yarışma bitmeden deneyebilmesi için bir takım oyunu hoca demosuna özel olarak önceden yayımlanır. Bu hazırlık yalnız hoca veritabanına uygulanır. Sıfırlama süresi kapı günlüğüne yazılır. `SIGTERM` kapıyı ve Next.js'i düzgün kapatır.
+Hoca verisi kullanıldıktan sonra 30 dakika işlem olmazsa ilk hâline döner ve kapı oturumları biter; kullanılmamış temiz veri yeniden kurulmaz. Türkiye saatiyle 04.00'te, önceki 30 dakika boşsa tarihleri yenilemek için her durumda sıfırlanır. Üstteki **Demoyu sıfırla** düğmesi onaydan sonra aynı işlemi hemen başlatır; basan kişi parolayı yeniden yazmaz. Oturum en çok 12 saat sürer; yalnız açık kalan bir oyun siteyi en çok 2 saat uyanık tutar. Kapı temiz veritabanı ve klasör kopyasını önceden hazırlar; Next.js'i durdurup kopyaları ancak hepsi hazır olduğunda değiştirir. Başlangıç verisinde, katılımcının oy verme akışını yarışma bitmeden deneyebilmesi için bir takım oyunu hoca demosuna özel olarak önceden yayımlanır. Bu hazırlık yalnız hoca veritabanına uygulanır. Sıfırlama süresi kapı günlüğüne yazılır. `SIGTERM` kapıyı ve Next.js'i düzgün kapatır.
 
 Salt okunur sitenin demo tarihlerini yayın paketi her gece güncelleyecekse zamanlayıcı aşağıdaki komutu o sitenin kendi veritabanına bağlanan hazırlık/sahip rolüyle çalıştırmalıdır. Çalışan salt okunur uygulamanın veritabanı rolü bu yazma komutu için kullanılmaz. Üç dosya ayarı da aynı salt okunur siteye ait olmalıdır. Bu adım hoca demosunun sıfırlamasından ayrıdır:
 
@@ -161,7 +163,7 @@ Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen de�
 - `DEMO_READ_ONLY`: `true` ile salt okunur demo, `false` veya boş değerle normal yazma modu.
 - `DEMO_TEACHER_MODE`: `true` ile ayrı parola kapılı, yazılabilir hoca demosu; `DEMO_READ_ONLY=true` ile birlikte açılamaz.
 - `DEMO_TEACHER_PASSWORD_HASH`: kapı parolasının tuzlu scrypt özeti; `npm exec --yes -- pnpm@10.34.10 hash:teacher-demo-password` ile üret.
-- `DEMO_TEACHER_PORT`, `DEMO_TEACHER_UPSTREAM_PORT`: yalnız `127.0.0.1` üzerinde kapı ve Next.js alt süreci portları.
+- `DEMO_TEACHER_HOST`, `DEMO_TEACHER_PORT`: kapının dinlediği adres (varsayılan `127.0.0.1`) ve port. `DEMO_TEACHER_UPSTREAM_PORT`: yalnız `127.0.0.1` üzerindeki Next.js alt süreci.
 - `DEMO_TEACHER_STORAGE_ROOT`, `DEMO_TEACHER_STATE_PATH`: hoca sıfırlama kökü ve kalıcı etkinlik/oturum dosyası.
 - `DEMO_CLIENT_IP_HEADER`: boşsa doğrudan bağlantı adresi; yalnız güvenilir ön katmanın doğruladığı özel başlık seçilebilir.
 - `DEMO_TEACHER_URL`: doluysa salt okunur giriş sayfasında hoca düğmesi; HTTPS gerekir, yerelde yalnız `http://localhost` kabul edilir.

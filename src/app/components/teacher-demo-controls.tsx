@@ -2,16 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-
-const ROLES = [
-  { key: 'organizer', label: 'Organizatör', emailLocal: 'demo-organizer' },
-  { key: 'instructor', label: 'Eğitmen', emailLocal: 'demo-instructor' },
-  { key: 'jury', label: 'Jüri', emailLocal: 'demo-jury' },
-  { key: 'participant', label: 'Katılımcı 1', emailLocal: 'demo-participant' },
-  { key: 'participant-2', label: 'Katılımcı 2', emailLocal: 'demo-participant-2' },
-  { key: 'participant-3', label: 'Katılımcı 3', emailLocal: 'demo-participant-3' },
-  { key: 'applicant', label: 'Aday', emailLocal: 'demo-applicant' },
-] as const;
+import { enterTeacherRole, TEACHER_ROLES as ROLES } from '@/app/components/teacher-role-client';
 
 export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = '' }: { initialRoleKey?: string; initialRoleLabel?: string }) {
   const pathname = usePathname();
@@ -36,12 +27,12 @@ export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = ''
 
   useEffect(() => {
     let lastSent = 0;
-    const ping = () => {
+    const ping = (kind: 'interaction' | 'game') => {
       if (document.visibilityState !== 'visible' || Date.now() - lastSent < 60_000) return;
       lastSent = Date.now();
-      void fetch('/__teacher/activity', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+      void fetch('/__teacher/activity', { method: 'POST', headers: { 'X-Teacher-Activity': kind }, credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
     };
-    const onInteraction = () => ping();
+    const onInteraction = () => ping('interaction');
     document.addEventListener('pointerdown', onInteraction, { passive: true });
     document.addEventListener('keydown', onInteraction, { passive: true });
     document.addEventListener('input', onInteraction, { passive: true });
@@ -56,7 +47,7 @@ export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = ''
     };
     document.addEventListener('change', limitLargeUpload, true);
     const isGamePage = pathname.includes('/games/') || pathname.includes('/game/preview/');
-    const timer = isGamePage ? window.setInterval(ping, 60_000) : null;
+    const timer = isGamePage ? window.setInterval(() => ping('game'), 60_000) : null;
     return () => {
       document.removeEventListener('pointerdown', onInteraction);
       document.removeEventListener('keydown', onInteraction);
@@ -68,23 +59,9 @@ export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = ''
   }, [pathname]);
 
   async function switchRole() {
-    const selected = ROLES.find((role) => role.key === nextRole);
-    if (!selected) return;
     setBusy(true); setMessage('');
     try {
-      if (currentRole) {
-        const signedOut = await fetch('/api/auth/sign-out', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', credentials: 'same-origin',
-        });
-        if (!signedOut.ok) throw new Error('Önceki rolün oturumu kapatılamadı.');
-      }
-      const response = await fetch('/api/auth/demo-sign-in', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: selected.key }), credentials: 'same-origin', cache: 'no-store',
-      });
-      if (!response.ok) throw new Error('Seçilen rolle giriş yapılamadı.');
-      const payload = await response.json();
-      window.location.assign(payload.redirectTo || '/');
+      await enterTeacherRole(nextRole);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Rol değiştirilemedi.');
       setBusy(false);
@@ -102,11 +79,9 @@ export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = ''
       for (let attempt = 0; attempt < 240; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 1500));
         const health = await fetch('/healthz', { cache: 'no-store' }).catch(() => null);
-        if (health?.ok) { window.location.assign('/'); return; }
-        if (health?.status === 503) {
-          const state = await health.json().catch(() => null);
-          if (state?.status === 'error') throw new Error('Yeni kopya hazırlanamadı. Önceki demo çalışmaya devam ediyor.');
-        }
+        const state = await health?.json().catch(() => null);
+        if (state?.status === 'error') throw new Error('Yeni kopya hazırlanamadı. Önceki demo çalışmaya devam ediyor.');
+        if (health?.ok) { window.location.assign('/hoca'); return; }
       }
       throw new Error('Demo hazırlanması beklenenden uzun sürüyor. Sayfayı yenileyip durumu kontrol et.');
     } catch (error) {

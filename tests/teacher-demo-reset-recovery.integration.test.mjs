@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, readdir, writeFile, access } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { Client } from 'pg';
-import { cleanOrphanSnapshots, installSnapshot, prepareSnapshot, recoverInterruptedReset } from '../scripts/teacher-demo/reset.mjs';
+import { cleanOrphanSnapshots, installSnapshot, prepareSnapshot, readPreparedSnapshot, recoverInterruptedReset, startSnapshotPreparation } from '../scripts/teacher-demo/reset.mjs';
 
 const databaseUrl = process.env.DEMO_TEACHER_RECOVERY_DATABASE_URL;
 const readOnlyDatabaseUrl = process.env.DEMO_TEACHER_RECOVERY_RO_DATABASE_URL;
@@ -103,4 +103,14 @@ test('teacher reset recovers an interrupted database/folder rename and a failed 
   assert.equal(unchanged.rows[0]?.description, before.rows[0]?.description);
   const cleanSnapshot = await prepareSnapshot(config);
   await installSnapshot(config, cleanSnapshot);
+
+  const yesterdays = await prepareSnapshot(config);
+  const preparedPath = path.join(storageRoot, 'teacher-reset-prepared.json');
+  const marker = JSON.parse(await readFile(preparedPath, 'utf8'));
+  await writeFile(preparedPath, JSON.stringify({ ...marker, createdAt: marker.createdAt - 24 * 60 * 60 * 1000 }));
+  assert.equal(await readPreparedSnapshot(config), null, 'a copy seeded on another day has stale demo dates');
+  await assert.rejects(installSnapshot(config, yesterdays), /bulunamadı/, 'a dropped copy must not count as a finished reset');
+  const todays = await startSnapshotPreparation(config);
+  assert.notEqual(todays.id, yesterdays.id);
+  await installSnapshot(config, todays);
 });

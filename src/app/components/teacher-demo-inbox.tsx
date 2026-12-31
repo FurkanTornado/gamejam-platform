@@ -8,7 +8,8 @@ function safeLink(raw: string): string | null {
   try {
     const url = new URL(raw, window.location.origin);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    if (!['localhost', '127.0.0.1'].includes(url.hostname)) return null;
+    const local = (host: string) => ['localhost', '127.0.0.1'].includes(host);
+    if (url.origin !== window.location.origin && !(local(url.hostname) && local(window.location.hostname))) return null;
     return `${window.location.origin}${url.pathname}${url.search}${url.hash}`;
   } catch { return null; }
 }
@@ -16,7 +17,8 @@ function safeLink(raw: string): string | null {
 function MessageBody({ body }: { body: string }) {
   const pieces = body.split(/(https?:\/\/[^\s<>"']+|\/(?:api|events|organizer|certificates)\/[^\s<>"']+)/g);
   return <p className="teacher-mail-body">{pieces.map((piece, index) => {
-    const href = safeLink(piece);
+    // split() bağlantı parçalarını tek sıralara koyar; düz metin bağlantıya çevrilmez.
+    const href = index % 2 === 1 ? safeLink(piece) : null;
     return href ? <a key={`${index}-${piece}`} href={href}>{piece}</a> : <span key={`${index}-${piece}`}>{piece}</span>;
   })}</p>;
 }
