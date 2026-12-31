@@ -414,7 +414,9 @@ test('three read-only layers block writes while keeping seeded demo pages readab
   });
   assert.match(checkOutput, /izinler uygun/);
   const readonlyPool = new Pool({ connectionString: readonlyUrl.toString(), max: 5 });
-  await assert.rejects(() => readonlyPool.query('SELECT lo_create(0)'), /permission denied|execute/i);
+  for (const call of ['lo_create(0)', 'lo_creat(-1)', "lo_from_bytea(0, 'x')"]) {
+    await assert.rejects(() => readonlyPool.query(`SELECT ${call}`), /permission denied/i, call);
+  }
   for (const statement of [
     'INSERT INTO public.user_profiles DEFAULT VALUES',
     'UPDATE public.user_profiles SET account_status = account_status WHERE false',

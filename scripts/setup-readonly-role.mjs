@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 import { config } from 'dotenv';
-import { READ_ONLY_ROLE_NAME, readOnlyRoleProblems } from '../src/lib/db/read-only-permissions.mjs';
+import { LARGE_OBJECT_CREATORS, READ_ONLY_ROLE_NAME, readOnlyRoleProblems } from '../src/lib/db/read-only-permissions.mjs';
 
 config({ path: '.env.local', override: false, quiet: true });
 
@@ -81,10 +81,10 @@ try {
 
     // Built-in functions grant EXECUTE to PUBLIC by default. Remove that route
     // to large-object creation for this database, then preserve the owner's access.
-    await client.query('REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM PUBLIC');
-    await client.query(
-      `GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO ${quoteIdentifier(ownerName)}`,
-    );
+    for (const signature of LARGE_OBJECT_CREATORS) {
+      await client.query(`REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC`);
+      await client.query(`GRANT EXECUTE ON FUNCTION ${signature} TO ${quoteIdentifier(ownerName)}`);
+    }
 
     const memberships = await client.query(
       `SELECT parent.rolname FROM pg_auth_members m
