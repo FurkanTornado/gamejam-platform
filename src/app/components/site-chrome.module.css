@@ -1,6 +1,6 @@
 .header {
   position: sticky;
-  top: 0;
+  top: var(--demo-banner-height, 0px);
   z-index: 40;
   min-height: var(--nav-height);
   background: var(--surface-canvas);
@@ -10,7 +10,9 @@
 
 .headerOverlay {
   position: fixed;
-  inset: 0 0 auto;
+  top: var(--demo-banner-height, 0px);
+  right: 0;
+  left: 0;
   background: transparent;
   border-bottom: none;
   box-shadow: none;

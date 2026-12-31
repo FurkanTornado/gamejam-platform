@@ -25,7 +25,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     : null;
   const teacherAccount = teacherRole ? findDemoAccountByEmail(teacherRole.email) : null;
   return (
-    <html lang="tr" suppressHydrationWarning data-teacher-demo={isTeacherDemo ? 'true' : 'false'}>
+    <html
+      lang="tr"
+      data-demo-read-only={isReadOnlyDemo ? 'true' : undefined}
+      data-teacher-demo={isTeacherDemo ? 'true' : 'false'}
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

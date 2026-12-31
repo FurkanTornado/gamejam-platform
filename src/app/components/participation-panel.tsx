@@ -9,6 +9,7 @@ type InvitationState = {
   // Never render `code` in DOM, attributes, or aria labels.
   code: string;
   expiresAt: string;
+  expired?: boolean;
 };
 
 type Props = {
@@ -158,6 +159,13 @@ export function ParticipationPanel({
         </div>
       )}
 
+      {!loading && !error && !outcome && invitation?.expired && (
+        <div className={`${styles.statusBox} ${styles.statusNeutral}`} role="status">
+          <p className={styles.statusTitle}>Davet süresi doldu</p>
+          <p className={styles.statusText}>Son yanıt tarihi {formatIstanbulDeadline(invitation.expiresAt)} idi. Durumunuzu başvuru sayfanızdan görebilirsiniz.</p>
+        </div>
+      )}
+
       {!loading && !error && !outcome && !invitation && (
         <div className={`${styles.statusBox} ${styles.statusNeutral}`} role="status">
           <p className={styles.statusTitle}>
@@ -197,7 +205,7 @@ export function ParticipationPanel({
         </div>
       )}
 
-      {!loading && !outcome && invitation && (
+      {!loading && !outcome && invitation && !invitation.expired && (
         <>
           <p className={styles.lead}>
             Etkinliğe katılmak için onay verebilir veya yerinizi başka bir adaya devretmek için

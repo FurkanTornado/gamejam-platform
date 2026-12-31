@@ -1,6 +1,6 @@
 .header {
   position: sticky;
-  top: 0;
+  top: var(--demo-banner-height, 0px);
   z-index: 40;
   min-height: var(--nav-height);
   background: var(--surface-canvas);

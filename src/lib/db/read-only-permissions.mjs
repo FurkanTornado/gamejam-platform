@@ -1,5 +1,12 @@
 export const READ_ONLY_ROLE_NAME = 'gamejam_readonly';
 
+/** Built-in functions that create large objects; PUBLIC may execute them by default. */
+export const LARGE_OBJECT_CREATORS = Object.freeze([
+  'pg_catalog.lo_create(oid)',
+  'pg_catalog.lo_creat(integer)',
+  'pg_catalog.lo_from_bytea(oid, bytea)',
+]);
+
 export async function readOnlyRoleProblems(client, roleName) {
   const problems = [];
   const roleResult = await client.query(
@@ -97,6 +104,13 @@ export async function readOnlyRoleProblems(client, roleName) {
     }
   }
   if (!auditSequenceSeen) problems.push('audit_logs_id_seq: expected sequence is missing');
+
+  const largeObjectResult = await client.query(
+    `SELECT signature FROM unnest($2::text[]) AS signature
+     WHERE has_function_privilege($1, signature, 'EXECUTE')`,
+    [roleName, LARGE_OBJECT_CREATORS],
+  );
+  for (const row of largeObjectResult.rows) problems.push(`${roleName} can execute ${row.signature}`);
 
   return problems;
 }
