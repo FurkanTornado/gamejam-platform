@@ -97,6 +97,36 @@
   --body: var(--font-body);
 }
 
+.demo-read-only-banner {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  width: 100%;
+  min-height: var(--demo-banner-height, 32px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px var(--gutter);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-band);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+}
+
+:root[data-demo-read-only="true"] {
+  --demo-banner-height: 32px;
+}
+
+@media (max-width: 600px) {
+  :root[data-demo-read-only="true"] {
+    --demo-banner-height: 48px;
+  }
+}
+
 /* Koyu tema — sıcak taş-kül tonları (hazır siyah/neon şablon görünümünden uzak) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-color-mode="light"]) {

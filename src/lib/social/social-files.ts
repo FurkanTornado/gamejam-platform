@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '@/lib/errors/app-error';
+import { DEMO_READ_ONLY_MESSAGE, isDemoReadOnly } from '@/lib/demo/read-only.mjs';
 import { detectImageMime, validateAndStripImageMetadata, type StrippedImageResult } from './image-metadata';
 import { scanSocialFile, type SocialScanResult } from './social-scanner';
 
@@ -38,12 +39,14 @@ export function resolveSocialStorageRoot(): string {
 
 async function ensureRoot(): Promise<string> {
   const root = resolveSocialStorageRoot();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const info = await lstat(root);
+  const readOnly = isDemoReadOnly();
+  if (!readOnly) await mkdir(root, { recursive: true, mode: 0o700 });
+  const info = await lstat(root).catch(() => null);
+  if (!info) throw new AppError('NOT_FOUND', 'Sosyal dosya deposu bulunamadı.');
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new AppError('INTERNAL', 'Sosyal dosya deposu güvenli bir klasör olmalıdır.');
   }
-  await chmod(root, 0o700);
+  if (!readOnly) await chmod(root, 0o700);
   const real = await realpath(root);
   const cwdReal = await realpath(process.cwd());
   for (const part of PROTECTED_DIRS) {
@@ -64,6 +67,7 @@ export type SocialUploadWriteResult = {
  * Enforces 5 MB ceiling and cleans up on abort, error, or size overflow.
  */
 export async function writeSocialUploadStream(request: Request): Promise<SocialUploadWriteResult> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!request.body) {
     throw new AppError('VALIDATION_ERROR', 'Dosya içeriği boş.');
   }
@@ -125,6 +129,7 @@ export type ProcessedSocialImage = {
 export async function processAndStoreSocialUpload(
   temporaryPath: string,
 ): Promise<ProcessedSocialImage> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   try {
     const rawBytes = await readFile(temporaryPath);
     const detected = detectImageMime(rawBytes);
@@ -182,6 +187,7 @@ export async function resolveStoredSocialFile(storagePath: string): Promise<stri
 }
 
 export async function removeStoredSocialFile(storagePath: string): Promise<void> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!/^[a-f0-9]{32}\.img$/.test(storagePath)) return;
   const root = await ensureRoot().catch(() => null);
   if (!root) return;

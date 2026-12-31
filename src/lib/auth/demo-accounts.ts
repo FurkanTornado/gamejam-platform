@@ -1,3 +1,5 @@
+import { isDemoReadOnly } from '@/lib/demo/read-only.mjs';
+
 export type DemoAccountKey =
   | 'organizer'
   | 'instructor'
@@ -79,7 +81,7 @@ const DEMO_ACCOUNT_MAP = new Map<string, DemoAccountDefinition>(
 
 export function isDemoSignInEnabled(): boolean {
   return (
-    process.env.DEMO_LOGIN_ENABLED?.trim() === 'true' &&
+    (process.env.DEMO_LOGIN_ENABLED?.trim() === 'true' || isDemoReadOnly()) &&
     Boolean(process.env.DEMO_ACCOUNT_PASSWORD?.trim())
   );
 }
