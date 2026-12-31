@@ -7,6 +7,12 @@ import {
 import { AppError } from '@/lib/errors/app-error';
 import { isReadOnlyRequestAllowed } from '@/lib/demo/read-only-policy.mjs';
 
+export const config = {
+  // The upload handler enforces the read-only gate before reading its streaming body.
+  // Keeping that one route outside Proxy preserves uploads larger than Proxy's body cap.
+  matcher: ['/((?!api/events/[^/]+/game/files$).*)'],
+};
+
 function rawPathFromRequestUrl(requestUrl: string): string {
   const withoutOrigin = requestUrl.replace(/^[a-zA-Z][a-zA-Z\d+.-]*:\/\/[^/]*/, '');
   const path = withoutOrigin.split(/[?#]/, 1)[0];

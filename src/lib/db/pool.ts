@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { AppError } from '@/lib/errors/app-error';
 import { isDemoReadOnly } from '@/lib/demo/read-only.mjs';
 import { READ_ONLY_ROLE_NAME, readOnlyRoleProblems } from '@/lib/db/read-only-permissions.mjs';
+import { createRetryableValidation } from '@/lib/db/retryable-validation.mjs';
 
 const globalForDatabase = globalThis as typeof globalThis & {
   gameJamDatabasePool?: Pool;
@@ -19,25 +20,20 @@ export function getDatabasePool(): Pool {
     });
     if (isDemoReadOnly()) {
       const originalConnect = pool.connect.bind(pool);
-      let validation: Promise<void> | null = null;
-      const validate = async (client: Parameters<Parameters<Pool['connect']>[0]>[1]) => {
-        if (!client) return;
-        if (!validation) {
-          validation = (async () => {
-            const { rows } = await client.query('SELECT current_user AS role_name');
-            const roleName = String(rows[0]?.role_name ?? '');
-            const problems = await readOnlyRoleProblems(client, roleName);
-            if (roleName !== READ_ONLY_ROLE_NAME || problems.length > 0) {
-              const detail = problems.length ? ` ${problems.join('; ')}` : '';
-              throw new AppError(
-                'DEMO_READ_ONLY_DATABASE',
-                `Salt okunur demo veritabanı kullanıcısının izinleri uygun değil.${detail}`,
-              );
-            }
-          })();
+      const validate = createRetryableValidation(async (client: Parameters<Parameters<Pool['connect']>[0]>[1]) => {
+        if (client) {
+          const { rows } = await client.query('SELECT current_user AS role_name');
+          const roleName = String(rows[0]?.role_name ?? '');
+          const problems = await readOnlyRoleProblems(client, roleName);
+          if (roleName !== READ_ONLY_ROLE_NAME || problems.length > 0) {
+            const detail = problems.length ? ` ${problems.join('; ')}` : '';
+            throw new AppError(
+              'DEMO_READ_ONLY_DATABASE',
+              `Salt okunur demo veritabanı kullanıcısının izinleri uygun değil.${detail}`,
+            );
+          }
         }
-        await validation;
-      };
+      });
       const checkedConnect = ((callback?: unknown) => {
         if (typeof callback === 'function') {
           return originalConnect((error, client, release) => {

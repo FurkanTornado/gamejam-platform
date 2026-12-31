@@ -98,6 +98,14 @@ export async function readOnlyRoleProblems(client, roleName) {
   }
   if (!auditSequenceSeen) problems.push('audit_logs_id_seq: expected sequence is missing');
 
+  const largeObjectResult = await client.query(
+    `SELECT has_function_privilege($1, 'pg_catalog.lo_create(oid)', 'EXECUTE') AS can_create_large_object`,
+    [roleName],
+  );
+  if (largeObjectResult.rows[0]?.can_create_large_object) {
+    problems.push(`${roleName} can execute pg_catalog.lo_create(oid)`);
+  }
+
   return problems;
 }
 

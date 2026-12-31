@@ -15,7 +15,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   await connection();
   const isReadOnlyDemo = isDemoReadOnly();
   return (
-    <html lang="tr" suppressHydrationWarning>
+    <html lang="tr" data-demo-read-only={isReadOnlyDemo ? 'true' : undefined} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

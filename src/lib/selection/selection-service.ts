@@ -18,6 +18,7 @@ import { listSelectionOutbox, resetSelectionOutbox } from './selection-outbox';
 import { saveGithubCheck } from './github-repository';
 import { formatIstanbulDeadline } from './selection-time';
 import { findApplicationByEventAndUser } from '@/lib/applications/application-repository';
+import { isDemoReadOnly } from '@/lib/demo/read-only.mjs';
 
 function invalid(message: string): never { throw new AppError('VALIDATION_ERROR', message); }
 function conflict(message: string): never { throw new AppError('CONFLICT', message); }
@@ -103,13 +104,14 @@ export async function getSelection(principal: AuthenticatedPrincipal, slug: stri
   for (const value of [filters.status, filters.category, filters.department, filters.verification, filters.previousRejection, filters.sort])
     if (value && hasInvalidText(value)) invalid('Filtre geçersiz.');
   if (filters.classYear && !/^[0-6]$/.test(filters.classYear)) invalid('Sınıf filtresi geçersiz.');
-  return transaction(event.id, async client => {
+  const readSelection = async (client?: PoolClient) => {
     const settings = await getSelectionSettings(event.id, client);
     const result = await listSelectionRows(event.id, principal.userId, settings, filters, client);
     const managed = await findManagedEventBySlug(slug, client);
     return { ...result, settings, criteriaLocked: await hasSelectionEvaluations(client, event.id),
       categories: managed?.settings.categories.map(c => c.name) ?? [] };
-  });
+  };
+  return isDemoReadOnly() ? readSelection() : transaction(event.id, readSelection);
 }
 export async function updateSelectionSettings(principal: AuthenticatedPrincipal, slug: string, raw: unknown) {
   const event = await authorized(principal, slug);
@@ -226,6 +228,12 @@ export async function getParticipationEvent(principal: AuthenticatedPrincipal | 
 }
 export async function getOwnInvitation(principal: AuthenticatedPrincipal, slug: string) {
   const event = await getParticipationEvent(principal, slug);
+  if (isDemoReadOnly()) {
+    const invite = await pendingInvitation(undefined, event.id, principal.userId, true);
+    if (!invite) return null;
+    if (Date.parse(invite.expiresAt) <= Date.now()) return { code: '', expiresAt: invite.expiresAt, expired: true };
+    return { code: invitationCode(invite.id), expiresAt: invite.expiresAt, expired: false };
+  }
   return transaction(event.id, async client => {
     const invite = await pendingInvitation(client,event.id,principal.userId);
     return invite ? { code: invitationCode(invite.id), expiresAt: invite.expiresAt } : null;
@@ -309,7 +317,7 @@ export function csvCell(value: string | number) {
 }
 export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug: string) {
   const event=await authorized(principal,slug);
-  return transaction(event.id,async client=>{
+  const exportRows = async (client?: PoolClient) => {
     const settings=await getSelectionSettings(event.id,client);
     const lines=[['Kimlik','Ad','Kategori','Durum','Toplam']];
     for (const status of ['accepted','waitlisted']) {
@@ -320,5 +328,6 @@ export async function exportSelectionCsv(principal: AuthenticatedPrincipal, slug
       }
     }
     return '\uFEFF'+lines.map(row=>row.map(csvCell).join(';')).join('\r\n');
-  });
+  };
+  return isDemoReadOnly() ? exportRows() : transaction(event.id,exportRows);
 }

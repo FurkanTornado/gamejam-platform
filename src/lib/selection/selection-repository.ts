@@ -39,8 +39,8 @@ export async function saveSelectionSettings(client: PoolClient, eventId: string,
     response_deadline=excluded.response_deadline`, [eventId,JSON.stringify(settings.criteria),settings.classPriority,
     settings.rejectionPriority,settings.responseDeadline]);
 }
-export async function hasSelectionEvaluations(client: PoolClient, eventId: string) {
-  const result = await client.query(`SELECT EXISTS(SELECT 1 FROM application_evaluations ev
+export async function hasSelectionEvaluations(client: PoolClient | undefined, eventId: string) {
+  const result = await (client ?? getDatabasePool()).query(`SELECT EXISTS(SELECT 1 FROM application_evaluations ev
     JOIN event_applications a ON a.id=ev.application_id WHERE a.event_id=$1) AS present`, [eventId]);
   return Boolean(result.rows[0].present);
 }
@@ -54,7 +54,12 @@ export async function listSelectionRows(eventId: string, reviewer: string, setti
   const result = await (client ?? getDatabasePool()).query(
     `WITH base AS (
       SELECT a.id::text AS id, (a.applicant_user_id=$2) AS "isOwn", a.full_name AS "fullName", a.category, a.class_year AS "classYear", a.department,
-        a.application_status AS "applicationStatus", a.email_verification_status AS "emailVerificationStatus",
+        CASE WHEN a.application_status='accepted' AND EXISTS (
+          SELECT 1 FROM participation_invitations expired_invite
+          WHERE expired_invite.application_id=a.id AND expired_invite.status='pending'
+            AND expired_invite.expires_at<=clock_timestamp()
+        ) THEN 'withdrawn' ELSE a.application_status END AS "applicationStatus",
+        a.email_verification_status AS "emailVerificationStatus",
         a.student_status_verification AS "studentStatusVerification", a.github_url AS "githubUrl",
         a.portfolio_url AS "portfolioUrl", coalesce(pr.items,'[]'::jsonb) AS "previousRejections",
         coalesce(sc.score,0) AS "weightedScore", coalesce(sc.n,0)::int AS "reviewerCount",
@@ -135,12 +140,14 @@ export async function createInvitation(client: PoolClient, id: string, app: stri
   await client.query(`INSERT INTO participation_invitations(id,application_id,event_id,token_hash,expires_at)
     VALUES($1,$2,$3,$4,$5::timestamptz)`, [id,app,event,hash,deadline]);
 }
-export async function pendingInvitation(client: PoolClient, event: string, user: string) {
-  const result = await client.query<{id:string;applicationId:string;tokenHash:string;expiresAt:string}>(`
+export async function pendingInvitation(client: PoolClient | undefined, event: string, user: string, includeExpired = false) {
+  const result = await (client ?? getDatabasePool()).query<{id:string;applicationId:string;tokenHash:string;expiresAt:string}>(`
     SELECT i.id::text, i.application_id::text AS "applicationId", i.token_hash AS "tokenHash",
       i.expires_at::text AS "expiresAt" FROM participation_invitations i
     JOIN event_applications a ON a.id=i.application_id
-    WHERE i.event_id=$1 AND a.applicant_user_id=$2 AND i.status='pending' AND i.expires_at>clock_timestamp()`, [event,user]);
+    WHERE i.event_id=$1 AND a.applicant_user_id=$2 AND i.status='pending'
+      AND ($3::boolean OR i.expires_at>clock_timestamp())
+    ORDER BY i.expires_at DESC LIMIT 1`, [event,user,includeExpired]);
   return result.rows[0] ?? null;
 }
 export async function resolveInvitation(client: PoolClient, id: string, status: 'confirmed'|'declined') {

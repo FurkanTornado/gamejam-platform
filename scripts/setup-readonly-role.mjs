@@ -79,6 +79,13 @@ try {
       );
     }
 
+    // Built-in functions grant EXECUTE to PUBLIC by default. Remove that route
+    // to large-object creation for this database, then preserve the owner's access.
+    await client.query('REVOKE EXECUTE ON FUNCTION pg_catalog.lo_create(oid) FROM PUBLIC');
+    await client.query(
+      `GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO ${quoteIdentifier(ownerName)}`,
+    );
+
     const memberships = await client.query(
       `SELECT parent.rolname FROM pg_auth_members m
        JOIN pg_roles parent ON parent.oid = m.roleid
