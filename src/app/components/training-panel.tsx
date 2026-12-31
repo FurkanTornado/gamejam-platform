@@ -765,7 +765,7 @@ export function TrainingPanel({ slug, initial }: { slug: string; initial: Dashbo
                         <form className={styles.inline} onSubmit={(event) => void uploadPdf(event, session.id)}>
                           <input type="hidden" name="trainingId" value={session.id} />
                           <label>PDF başlığı<input name="title" required /></label>
-                          <label>PDF dosyası<input name="file" type="file" accept="application/pdf,.pdf" required /></label>
+                          <label>PDF dosyası<input name="file" type="file" accept="application/pdf,.pdf" required /><span className="teacher-only-hint">Gerçek virüs taraması yapılmaz.</span></label>
                           <button type="submit">PDF yükle</button>
                         </form>
                       </>

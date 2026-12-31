@@ -10,6 +10,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "node scripts/start-read-only-demo.mjs",
+    "start:teacher-demo": "node scripts/start-teacher-demo.mjs",
+    "hash:teacher-demo-password": "node scripts/hash-teacher-demo-password.mjs",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node scripts/migrate.mjs",
     "db:seed": "node scripts/seed.mjs",

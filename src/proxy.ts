@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { timingSafeEqual } from 'node:crypto';
 import {
   assertDemoReadOnlyConfiguration,
   DEMO_READ_ONLY_MESSAGE,
@@ -6,6 +7,7 @@ import {
 } from '@/lib/demo/read-only.mjs';
 import { AppError } from '@/lib/errors/app-error';
 import { isReadOnlyRequestAllowed } from '@/lib/demo/read-only-policy.mjs';
+import { isDemoTeacherMode } from '@/lib/demo/teacher-mode.mjs';
 
 function rawPathFromRequestUrl(requestUrl: string): string {
   const withoutOrigin = requestUrl.replace(/^[a-zA-Z][a-zA-Z\d+.-]*:\/\/[^/]*/, '');
@@ -23,6 +25,31 @@ function readOnlyResponse(): NextResponse {
 export function proxy(request: NextRequest) {
   const path = rawPathFromRequestUrl(request.url);
   try {
+    if (isDemoTeacherMode()) {
+      const expected = process.env.DEMO_TEACHER_GATEWAY_SECRET ?? '';
+      const supplied = request.headers.get('x-gamejam-teacher-gateway') ?? '';
+      const expectedBytes = Buffer.from(expected);
+      const suppliedBytes = Buffer.from(supplied);
+      if (!expected || expectedBytes.length !== suppliedBytes.length || !timingSafeEqual(expectedBytes, suppliedBytes)) {
+        return NextResponse.json(
+          { error: { code: 'TEACHER_GATEWAY_REQUIRED', message: 'İstek hoca kapısı üzerinden gelmelidir.' } },
+          { status: 403, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      let normalizedPath = path.replaceAll('\\', '/').replace(/\/{2,}/g, '/');
+      try { normalizedPath = decodeURIComponent(normalizedPath); } catch {}
+      normalizedPath = normalizedPath.toLowerCase().replace(/\/+$/, '') || '/';
+      const allowedTeacherAuth =
+        (request.method === 'POST' && ['/api/auth/demo-sign-in', '/api/auth/sign-out'].includes(normalizedPath)) ||
+        (request.method === 'GET' && normalizedPath === '/api/auth/get-session');
+      if ((normalizedPath === '/api/me/password') ||
+          ((normalizedPath === '/api/auth' || normalizedPath.startsWith('/api/auth/')) && !allowedTeacherAuth)) {
+        return NextResponse.json(
+          { error: { code: 'TEACHER_ROLE_ONLY', message: 'Hoca demosunda yalnız rol seçimiyle giriş yapılır.' } },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    }
     const readOnly = isDemoReadOnly();
     if (!readOnly) return NextResponse.next();
     assertDemoReadOnlyConfiguration();

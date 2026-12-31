@@ -8,6 +8,7 @@ import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { findVisibleEventBySlugForPrincipal } from '@/lib/events/event-repository';
 import { APP_ROLES } from '@/lib/auth/roles';
 import styles from './page.module.css';
+import { TeacherDemoLink } from '@/app/components/teacher-demo-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +24,7 @@ export default async function SignInPage() {
             <h1>Giriş yap</h1>
             <p>Hesabına açık alanları görmek ve etkinliklerine geçmek için giriş yap.</p>
             <OrganizerSignInForm mode="general" returnTo="/sign-in" />
+            <TeacherDemoLink />
           </section>
         </main>
       </>

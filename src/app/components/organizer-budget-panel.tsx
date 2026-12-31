@@ -548,6 +548,7 @@ export function OrganizerBudgetPanel({ slug, initial }: { slug: string; initial:
             <label className={styles.field}>
               Logo (PNG/JPEG/WebP, 5 MB)
               <input className={styles.input} type="file" accept="image/png,image/jpeg,image/webp" disabled={uploadingLogo} onChange={handleLogoUpload} />
+              <span className="teacher-only-hint">Gerçek virüs taraması yapılmaz.</span>
             </label>
             <label className={styles.checkboxLabel} style={{ alignSelf: 'end' }}>
               <input type="checkbox" checked={sponsorForm.values.showOnPublicPage} onChange={(e) => sponsorForm.set({ showOnPublicPage: e.target.checked })} />

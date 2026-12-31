@@ -10,6 +10,8 @@ import {
   SupportManagementPanel,
 } from "@/app/components/team-jam-panels";
 import { OrganizerHeader } from "@/app/components/organizer-header";
+import { isDemoTeacherMode } from "@/lib/demo/teacher-mode.mjs";
+import { TeacherFinishJamButton } from "@/app/components/teacher-finish-jam-button";
 export const dynamic = "force-dynamic";
 export default async function Page({
   params,
@@ -40,6 +42,7 @@ export default async function Page({
       <OrganizerHeader authenticated event={{ slug }} />
       <main id="icerik" tabIndex={-1} className="site-shell">
         <JamManagementPanel slug={slug} initial={data} />
+        {isDemoTeacherMode() && <TeacherFinishJamButton slug={slug} />}
         <SupportManagementPanel slug={slug} initial={support} />
       </main>
       </>

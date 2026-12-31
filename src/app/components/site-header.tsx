@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { getLatestPublishedWinnerDestination } from '@/lib/jury/jury-service';
 import { SiteHeaderClient } from '@/app/components/site-header-client';
+import { isDemoTeacherMode } from '@/lib/demo/teacher-mode.mjs';
 
 export async function SiteHeader({
   winnerPage = false,
@@ -12,6 +13,7 @@ export async function SiteHeader({
 } = {}) {
   let authenticated = false;
   let winnerHref: string | null = null;
+  const teacherDemo = isDemoTeacherMode();
 
   try {
     const requestHeaders = await headers();
@@ -30,7 +32,7 @@ export async function SiteHeader({
       authenticated={authenticated}
       winnerHref={winnerHref}
       winnerPage={winnerPage}
-      winnerOverlay={winnerOverlay}
+      winnerOverlay={winnerOverlay && !teacherDemo}
     />
   );
 }

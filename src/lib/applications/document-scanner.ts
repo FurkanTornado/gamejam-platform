@@ -1,4 +1,5 @@
 import type { DocumentKind } from '@/lib/applications/types';
+import { resolveSyntheticScanAdapter } from '@/lib/demo/synthetic-scan-policy.mjs';
 
 export type ScanVerdict = 'clean' | 'rejected' | 'error';
 
@@ -28,16 +29,10 @@ const SYNTHETIC_REJECT_MARKER = 'SYNTHETIC-SCAN-REJECT';
 const SYNTHETIC_ERROR_MARKER = 'SYNTHETIC-SCAN-ERROR';
 
 /**
- * Returns true ONLY in non-production environments when the development synthetic
- * scanner adapter is explicitly selected. Never active in production.
+ * Resolves either the development-only adapter or the isolated teacher-demo adapter.
  */
 export function isSyntheticScannerActiveInCurrentRuntime(): boolean {
-  const nodeEnv = process.env.NODE_ENV;
-  const appEnv = process.env.APP_ENV;
-  if (nodeEnv === 'production' || appEnv === 'production') {
-    return false;
-  }
-  return process.env.DOCUMENT_SCANNER_ADAPTER === 'synthetic_dev';
+  return resolveSyntheticScanAdapter(process.env.DOCUMENT_SCANNER_ADAPTER) !== null;
 }
 
 export class UnconfiguredFailClosedScannerAdapter implements DocumentScannerAdapter {
@@ -46,10 +41,11 @@ export class UnconfiguredFailClosedScannerAdapter implements DocumentScannerAdap
 
   async scan(): Promise<DocumentScanResult> {
     const inProduction = process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production';
+    const adapter = resolveSyntheticScanAdapter(process.env.DOCUMENT_SCANNER_ADAPTER);
     return {
       verdict: 'error',
       adapterName: this.name,
-      detail: inProduction
+      detail: inProduction && !adapter
         ? 'Üretim ortamında sentetik tarama devre dışıdır; onaylı gerçek tarama adaptörü bekleniyor (fail-closed).'
         : 'Onaylı bir belge tarama adaptörü etkinleştirilmedi; erişim güvenlik gereği kapalı (fail-closed).',
       scannedAt: new Date().toISOString(),
@@ -69,7 +65,8 @@ export class DevelopmentSyntheticScannerAdapter implements DocumentScannerAdapte
   async scan(request: DocumentScanRequest): Promise<DocumentScanResult> {
     const scannedAt = new Date().toISOString();
 
-    if (process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production') {
+    const adapterName = resolveSyntheticScanAdapter(process.env.DOCUMENT_SCANNER_ADAPTER);
+    if (!adapterName) {
       return {
         verdict: 'error',
         adapterName: 'production_guard_blocked',
@@ -83,7 +80,7 @@ export class DevelopmentSyntheticScannerAdapter implements DocumentScannerAdapte
     if (asciiContent.includes(SYNTHETIC_ERROR_MARKER)) {
       return {
         verdict: 'error',
-        adapterName: this.name,
+        adapterName,
         detail: 'Sentetik geliştirme tarayıcısı tarama hatası durumu üretti; belge karantinada kapalı.',
         scannedAt,
       };
@@ -92,7 +89,7 @@ export class DevelopmentSyntheticScannerAdapter implements DocumentScannerAdapte
     if (asciiContent.includes(SYNTHETIC_REJECT_MARKER)) {
       return {
         verdict: 'rejected',
-        adapterName: this.name,
+        adapterName,
         detail: 'Sentetik geliştirme tarayıcısı belgeyi reddetti; belge karantinada kapalı.',
         scannedAt,
       };
@@ -100,7 +97,7 @@ export class DevelopmentSyntheticScannerAdapter implements DocumentScannerAdapte
 
     return {
       verdict: 'clean',
-      adapterName: this.name,
+      adapterName,
       detail:
         'Sentetik geliştirme tarayıcısı temiz sonucu üretti (gerçek antivirüs değildir; AC-19 açık kapısı sürer).',
       scannedAt,

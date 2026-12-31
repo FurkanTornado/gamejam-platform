@@ -381,7 +381,7 @@ export function ApplicantDocuments({
                     }}
                   />
                   <p id={`doc-hint-${spec.kind}`} className={styles.fieldHint}>
-                    Yalnız PDF (.pdf), en fazla 10 MB.
+                    Yalnız PDF (.pdf), en fazla 10 MB. <span className="teacher-only-hint">Gerçek virüs taraması yapılmaz.</span>
                   </p>
                 </div>
               )}

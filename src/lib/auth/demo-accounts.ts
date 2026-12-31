@@ -1,4 +1,5 @@
 import { isDemoReadOnly } from '@/lib/demo/read-only.mjs';
+import { isDemoTeacherMode } from '@/lib/demo/teacher-mode.mjs';
 
 export type DemoAccountKey =
   | 'organizer'
@@ -81,7 +82,7 @@ const DEMO_ACCOUNT_MAP = new Map<string, DemoAccountDefinition>(
 
 export function isDemoSignInEnabled(): boolean {
   return (
-    (process.env.DEMO_LOGIN_ENABLED?.trim() === 'true' || isDemoReadOnly()) &&
+    (process.env.DEMO_LOGIN_ENABLED?.trim() === 'true' || isDemoReadOnly() || isDemoTeacherMode()) &&
     Boolean(process.env.DEMO_ACCOUNT_PASSWORD?.trim())
   );
 }
@@ -102,4 +103,9 @@ export function listPublicDemoAccounts(): PublicDemoAccount[] {
 
 export function findDemoAccountByKey(key: string): DemoAccountDefinition | null {
   return DEMO_ACCOUNT_MAP.get(key) ?? null;
+}
+
+export function findDemoAccountByEmail(email: string): DemoAccountDefinition | null {
+  const normalized = email.trim().toLowerCase();
+  return DEMO_ACCOUNTS.find((account) => account.email === normalized) ?? null;
 }

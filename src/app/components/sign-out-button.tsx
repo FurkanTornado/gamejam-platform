@@ -33,6 +33,21 @@ export function SignOutButton(props: SignOutButtonProps) {
         return;
       }
 
+      if (document.documentElement.dataset.teacherDemo === 'true') {
+        const gateResponse = await fetch('/__teacher/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+          credentials: 'same-origin',
+        });
+        if (!gateResponse.ok) {
+          setMessage('Uygulama oturumu kapandı, hoca oturumu kapatılamadı. Tekrar deneyin.');
+          return;
+        }
+        window.location.assign('/');
+        return;
+      }
+
       router.replace(returnTo);
       router.refresh();
     } catch {

@@ -5,6 +5,7 @@ import { OrganizerSignInForm, type ApplicantSignInSection } from '@/app/componen
 import { getAuthenticatedPrincipal } from '@/lib/auth/session-service';
 import { getSignInReturnTo } from '@/lib/auth/sign-in-destination.mjs';
 import styles from '@/app/components/organizer-screens.module.css';
+import { TeacherDemoLink } from '@/app/components/teacher-demo-link';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,6 +68,7 @@ export default async function OrganizerSignInPage({
             ) : (
               <OrganizerSignInForm />
             )}
+            <TeacherDemoLink />
           </section>
         </div>
       </main>
