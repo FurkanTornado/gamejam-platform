@@ -177,6 +177,9 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
     assert.equal((await fetch(new URL('/api/me', baseUrl), { redirect: 'manual' })).status, 401);
     assert.equal((await fetch(new URL('/winner', baseUrl), { redirect: 'manual' })).status, 303);
     assert.equal((await fetch(new URL('/', upstreamUrl), { redirect: 'manual' })).status, 403);
+    assert.equal((await fetch(new URL('/api/events/demo-yarismasi-suruyor/game/files', upstreamUrl), { redirect: 'manual' })).status, 403);
+    assert.equal((await fetch(new URL('/api/events/demo-yarismasi-suruyor/game/files', upstreamUrl), { method: 'POST', body: '{}' })).status, 403);
+    assert.equal((await fetch(new URL('/api/events/demo-yarismasi-suruyor/game/files', upstreamUrl), { method: 'OPTIONS', redirect: 'manual' })).status, 403);
     const wrong = await call('/__teacher/unlock', {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'password=incorrect-synthetic-password', cookie: false,
