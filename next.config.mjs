@@ -14,6 +14,9 @@ const isProductionHttps =
 const nextConfig = {
   distDir: process.env.GAMEJAM_NEXT_DIST_DIR || '.next',
   serverExternalPackages: ['pdfkit'],
+  experimental: {
+    proxyClientMaxBodySize: '12mb',
+  },
   outputFileTracingIncludes: {
     '/api/certificates/*/pdf': ['./src/lib/certificates/fonts/**/*'],
   },

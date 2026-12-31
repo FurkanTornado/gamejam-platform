@@ -26,6 +26,7 @@ export type OrganizerSignInFormClientProps = (
   | { mode: 'applicant'; eventSlug: string; section?: ApplicantSignInSection }
 ) & {
   demoAccounts: PublicDemoAccount[];
+  readOnly: boolean;
 };
 
 export function OrganizerSignInFormClient(props: OrganizerSignInFormClientProps) {
@@ -158,10 +159,10 @@ export function OrganizerSignInFormClient(props: OrganizerSignInFormClientProps)
           )}
         </section>
       )}
-      {hasDemoAccounts && (
+      {hasDemoAccounts && !props.readOnly && (
         <p className={styles.demoDividerLabel}>Veya e-posta ve parolayla giriş yap</p>
       )}
-      <form
+      {!props.readOnly && <form
         className={`organizer-sign-in ${styles.signInForm}`}
         onSubmit={signIn}
         aria-describedby={message ? errorId : undefined}
@@ -198,7 +199,7 @@ export function OrganizerSignInFormClient(props: OrganizerSignInFormClientProps)
         <button className={`hero-cta ${styles.btnPrimary} ${styles.signInSubmit}`} type="submit" disabled={isBusy}>
           {busy ? 'Giriş yapılıyor…' : mode === 'applicant' ? 'Başvuru sahibi olarak giriş yap' : mode === 'general' ? 'Giriş yap' : 'Organizatör olarak giriş yap'}
         </button>
-      </form>
+      </form>}
     </>
   );
 }

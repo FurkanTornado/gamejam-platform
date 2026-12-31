@@ -29,6 +29,49 @@ npm exec --yes -- pnpm@10.34.10 db:seed:demo
 
 Demo hesaplarına giriş açmak için `DEMO_ACCOUNT_PASSWORD` ortam değişkenini (10–128 karakter) verin; ayarlanmazsa hesaplar girişe kapalı oluşturulur. Giriş formunda hazır demo hesap düğmelerini açmak için ayrıca `DEMO_LOGIN_ENABLED=true` verin (varsayılan kapalıdır; canlı demo sitesinde üretim modunda da bu iki ayarla açılır). Yalnız aşağıdaki yedi hesap bu yoldan girebilir; parola yalnız sunucuda ortamdan okunur. Parolayı koda veya depoya yazmayın. Demo verisini kaldırmak için `npm exec --yes -- pnpm@10.34.10 db:seed:demo -- --kaldir` çalıştırın.
 
+### Salt okunur demo kurulumu
+
+`DEMO_READ_ONLY=true` tüm site adreslerinde `GET`, `HEAD` ve `OPTIONS` isteklerini açık tutar. Yazma istekleri varsayılan olarak `403 DEMO_READ_ONLY` döner; yalnız hazır demo hesabıyla giriş ve çıkış açıktır. Salt okunur modda `DEMO_ACCOUNT_PASSWORD` zorunludur ve giriş ekranında yalnız yedi hazır hesap görünür. Ayar boş/atanmamışsa kapalıdır; dolu değer yalnız `true` veya `false` olabilir. Mod, derleme sırasında sabitlenmez; aynı derleme çalışma anındaki ayara göre davranır.
+
+Kurulum sırası:
+
+1. PostgreSQL veritabanını oluşturun. Sahip bağlantısıyla migration'ları, temel seed'i ve demo seed'ini çalıştırın. Örneğin hazırlık kabuğunda `DATABASE_URL` değerini geçici olarak sahip bağlantısına ayarlayın:
+
+   ```sh
+   npm exec --yes -- pnpm@10.34.10 install --frozen-lockfile
+   npm exec --yes -- pnpm@10.34.10 db:migrate
+   npm exec --yes -- pnpm@10.34.10 db:seed
+   DEMO_ACCOUNT_PASSWORD='<sentetik-demo-parolası>' npm exec --yes -- pnpm@10.34.10 db:seed:demo
+   ```
+
+2. Sahip bağlantısını yalnız hazırlık için verip `gamejam_readonly` kullanıcısını oluşturun. Parola ortamdan alınır, komut bağlantı dizesini veya parolayı yazdırmaz:
+
+   ```sh
+   DATABASE_URL_OWNER='<sahip-bağlantısı>' READONLY_DATABASE_PASSWORD='<rastgele-en-az-24-karakter>' \
+     node scripts/setup-readonly-role.mjs
+   ```
+
+3. Uygulama `DATABASE_URL` değerini `gamejam_readonly` bağlantısına ayarlayıp izinleri doğrulayın:
+
+   ```sh
+   DATABASE_URL='<gamejam_readonly-bağlantısı>' node scripts/setup-readonly-role.mjs --check
+   ```
+
+   Çalışan sitenin ortamında sahip bağlantısı ve `READONLY_DATABASE_PASSWORD` bulunmamalıdır. Yalnız `DATABASE_URL` salt okunur kullanıcıya bağlanır.
+
+4. `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR` ve `SOCIAL_STORAGE_DIR` için ayrı klasörleri demo verisi ve dosyaları oluşturulduktan sonra yalnız okunabilir yapın. Örnek:
+
+   ```sh
+   for dir in "$PRIVATE_DOCUMENT_STORAGE_DIR" "$GAME_STORAGE_DIR" "$SOCIAL_STORAGE_DIR"; do
+     find "$dir" -type d -exec chmod 0555 {} +
+     find "$dir" -type f -exec chmod 0444 {} +
+   done
+   ```
+
+5. Site ortamında `DEMO_READ_ONLY=true`, `DEMO_ACCOUNT_PASSWORD` ve salt okunur `DATABASE_URL` ayarlayıp uygulamayı `npm start` veya `node scripts/start-read-only-demo.mjs` ile başlatın. Bu komut içte `next start` çalıştırırken ham istek yolunu Next.js'in yol normalizasyonundan önce doğrular; bu sayede çift eğik çizgi gibi yazımlar izin listesini genişletemez. `DEMO_LOGIN_ENABLED` ayrıca gerekmez; salt okunur mod hazır hesap seçimini açar.
+
+Rol tüm public tabloları okuyabilir. Yazma ayrıcalığı yalnız `"session"` (`INSERT`, `UPDATE`, `DELETE`), `"rateLimit"` (`INSERT`, `UPDATE`, `DELETE`), `public_action_rate_limits` (`INSERT`, `UPDATE`, `DELETE`), `audit_logs` (`INSERT`) ve `audit_logs_id_seq` (`USAGE`) içindir. Kullanıcı/hesap/profil, etkinlik tabloları, kalan tablolar ve diğer sequence'ler salt okunur kalır. Geçici tablo engeli için kurulum hedef veritabanında `PUBLIC` rolünden `TEMPORARY` iznini kaldırır. Hazırlık sahibi kullanıcısının bağlantısını uygulama çalışırken tutmayın.
+
 | E-posta | Rol | Etkinlikler | Yapabildikleri |
 | --- | --- | --- | --- |
 | `demo-organizer@gamejam.invalid` | Organizatör | `demo-basvuru-acik`, `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Etkinlik, başvuru/seçim, eğitim, hakediş, takım, yarışma, oyun yayını, jüri, sonuç, belge, duyuru, sosyal alan, bütçe ve rapor yönetimi |
@@ -52,7 +95,10 @@ Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen de�
 
 ### İlgili ortam değişkenleri
 
-- `DATABASE_URL`: PostgreSQL bağlantısı; migration, seed, yedekleme ve geri yükleme için gerekir.
+- `DATABASE_URL`: uygulamanın PostgreSQL bağlantısı; salt okunur modda `gamejam_readonly` kullanıcısına bağlanır. Migration, seed, yedekleme ve geri yükleme adımlarında sahip kullanıcısının bağlantısı geçici olarak verilir.
+- `DATABASE_URL_OWNER`: yalnız `scripts/setup-readonly-role.mjs` hazırlık adımında, veritabanı sahibi bağlantısı; çalışan siteye verilmez.
+- `READONLY_DATABASE_PASSWORD`: yalnız salt okunur kullanıcıyı hazırlarken kullanılır; uygulama ortamına verilmez.
+- `DEMO_READ_ONLY`: `true` ile salt okunur demo, `false` veya boş değerle normal yazma modu.
 - `BETTER_AUTH_SECRET`: sentetik yerel kurulumda en az 32 karakterlik gizli değer.
 - `BETTER_AUTH_URL`: yerel uygulama adresi; HTTPS üretim adresi bildirilirse HSTS açılır.
 - `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR`: üç ayrı özel dosya kökü.

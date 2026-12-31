@@ -3,6 +3,7 @@ import { constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AppError } from '@/lib/errors/app-error';
+import { DEMO_READ_ONLY_MESSAGE, isDemoReadOnly } from '@/lib/demo/read-only.mjs';
 
 const SAFE_NAME_PATTERN = /^[a-f0-9]{32}\.pdf$/;
 const SAFE_CLEAN_REL_PATH_PATTERN = /^clean\/[a-f0-9]{32}\.pdf$/;
@@ -73,6 +74,7 @@ export async function writeQuarantineDocumentFile(
   safeStorageName: string,
   content: Buffer,
 ): Promise<{ storageRelativePath: string }> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!SAFE_NAME_PATTERN.test(safeStorageName)) {
     throw new AppError('VALIDATION_ERROR', 'Geçersiz güvenli belge adı.');
   }
@@ -92,6 +94,7 @@ export async function writeQuarantineDocumentFile(
 export async function promoteQuarantineDocumentToClean(
   safeStorageName: string,
 ): Promise<{ storageRelativePath: string }> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!SAFE_NAME_PATTERN.test(safeStorageName)) {
     throw new AppError('VALIDATION_ERROR', 'Geçersiz güvenli belge adı.');
   }
@@ -114,6 +117,7 @@ export async function promoteQuarantineDocumentToClean(
 }
 
 export async function restoreCleanDocumentToQuarantine(safeStorageName: string): Promise<void> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!SAFE_NAME_PATTERN.test(safeStorageName)) {
     throw new AppError('VALIDATION_ERROR', 'Geçersiz güvenli belge adı.');
   }
@@ -146,6 +150,7 @@ export async function readCleanPrivateDocumentFile(storageRelativePath: string):
 }
 
 export async function removePrivateDocumentFile(storageRelativePath: string): Promise<void> {
+  if (isDemoReadOnly()) throw new AppError('DEMO_READ_ONLY', DEMO_READ_ONLY_MESSAGE);
   if (!SAFE_ANY_REL_PATH_PATTERN.test(storageRelativePath)) {
     return;
   }

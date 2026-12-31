@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "@/lib/errors/app-error";
+import { DEMO_READ_ONLY_MESSAGE, isDemoReadOnly } from "@/lib/demo/read-only.mjs";
 
 export const GAME_FILE_LIMITS = Object.freeze({
   zipBytes: 200 * 1024 * 1024,
@@ -29,10 +30,12 @@ export function resolveGameStorageRoot(): string {
 
 async function ensureRoot() {
   const root = resolveGameStorageRoot();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const info = await lstat(root);
+  const readOnly = isDemoReadOnly();
+  if (!readOnly) await mkdir(root, { recursive: true, mode: 0o700 });
+  const info = await lstat(root).catch(() => null);
+  if (!info) throw new AppError("NOT_FOUND", "Oyun dosyası deposu bulunamadı.");
   if (!info.isDirectory() || info.isSymbolicLink()) throw new AppError("INTERNAL", "Oyun dosyası deposu güvenli bir klasör olmalıdır.");
-  await chmod(root, 0o700);
+  if (!readOnly) await chmod(root, 0o700);
   const real = await realpath(root);
   const cwdReal = await realpath(process.cwd());
   for (const part of ["public", ".git", "src", "project_context"]) {
@@ -45,6 +48,7 @@ async function ensureRoot() {
 export type WrittenUpload = { temporaryPath: string; size: number; sha256: string };
 
 export async function writeUploadStream(request: Request, kind: GameFileKind): Promise<WrittenUpload> {
+  if (isDemoReadOnly()) throw new AppError("DEMO_READ_ONLY", DEMO_READ_ONLY_MESSAGE);
   if (!request.body) throw new AppError("VALIDATION_ERROR", "Dosya içeriği boş.");
   const max = kind === "cover" || kind === "screenshot" ? GAME_FILE_LIMITS.imageBytes : GAME_FILE_LIMITS.zipBytes;
   const root = await ensureRoot();
@@ -94,6 +98,7 @@ export async function validateUploadedSignature(filePath: string, kind: GameFile
 }
 
 export async function promoteUpload(temporaryPath: string, extension: "zip" | "img"): Promise<{ storagePath: string; absolutePath: string }> {
+  if (isDemoReadOnly()) throw new AppError("DEMO_READ_ONLY", DEMO_READ_ONLY_MESSAGE);
   const root = await ensureRoot();
   const name = `${randomBytes(16).toString("hex")}.${extension}`;
   const absolutePath = path.join(root, name);
@@ -111,6 +116,7 @@ export async function resolveStoredGameFile(storagePath: string): Promise<string
 }
 
 export async function removeStoredGameFile(storagePath: string): Promise<void> {
+  if (isDemoReadOnly()) throw new AppError("DEMO_READ_ONLY", DEMO_READ_ONLY_MESSAGE);
   if (!/^[a-f0-9]{32}\.(?:zip|img)$/.test(storagePath)) return;
   const root = await ensureRoot();
   await unlink(path.join(root, storagePath)).catch(() => undefined);

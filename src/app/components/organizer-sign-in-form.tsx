@@ -1,4 +1,5 @@
 import { listPublicDemoAccounts } from '@/lib/auth/demo-accounts';
+import { isDemoReadOnly } from '@/lib/demo/read-only.mjs';
 import { OrganizerSignInFormClient } from '@/app/components/organizer-sign-in-form-client';
 
 export type ApplicantSignInSection =
@@ -22,5 +23,5 @@ type OrganizerSignInFormProps =
 
 export function OrganizerSignInForm(props: OrganizerSignInFormProps) {
   const demoAccounts = listPublicDemoAccounts();
-  return <OrganizerSignInFormClient {...props} demoAccounts={demoAccounts} />;
+  return <OrganizerSignInFormClient {...props} demoAccounts={demoAccounts} readOnly={isDemoReadOnly()} />;
 }
