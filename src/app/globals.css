@@ -955,3 +955,148 @@ p {
   opacity: 1 !important;
   transform: none !important;
 }
+.teacher-demo-banner {
+  position: relative;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+  padding: 9px max(16px, calc((100vw - 1240px) / 2));
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-band);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+}
+
+.teacher-demo-entry {
+  margin-top: 18px;
+}
+
+.teacher-finish-jam {
+  margin-block: 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--surface-band);
+}
+
+.teacher-finish-jam p {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+}
+
+.teacher-demo-notice,
+.teacher-demo-message {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.teacher-demo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.teacher-demo-current {
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.teacher-demo-role-label {
+  font-weight: 650;
+}
+
+.teacher-demo-banner select,
+.teacher-demo-banner button,
+.teacher-demo-inbox-link {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  text-decoration: none;
+}
+
+.teacher-demo-banner button {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.teacher-demo-banner button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.teacher-demo-message {
+  flex-basis: 100%;
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.teacher-only-hint {
+  display: none;
+  margin-top: 5px;
+  color: var(--text-muted);
+  font-size: .82rem;
+  font-weight: 500;
+}
+
+:root[data-teacher-demo="true"] .teacher-only-hint {
+  display: block;
+}
+
+.teacher-mail-list {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+}
+
+.teacher-mail-card {
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--surface-card);
+}
+
+.teacher-mail-card h2 {
+  margin: 8px 0;
+  font-size: 1.1rem;
+}
+
+.teacher-mail-state {
+  color: var(--text-muted);
+  font-size: .8rem;
+}
+
+.teacher-mail-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.teacher-mail-body a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .teacher-demo-banner {
+    align-items: stretch;
+    padding: 10px 14px;
+  }
+  .teacher-demo-actions {
+    justify-content: flex-start;
+  }
+  .teacher-demo-role-label {
+    flex-basis: 100%;
+  }
+  .teacher-demo-banner select {
+    flex: 1 1 150px;
+  }
+}

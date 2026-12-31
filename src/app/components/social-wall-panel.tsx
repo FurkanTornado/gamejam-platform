@@ -461,6 +461,7 @@ export function SocialWallPanel({ slug, initial }: Props) {
                 disabled={uploading || uploadedPhotos.length >= MAX_PHOTOS}
                 onChange={handleFileSelect}
               />
+              <span className="teacher-only-hint">Gerçek virüs taraması yapılmaz.</span>
             </label>
 
             {uploadedPhotos.length > 0 && (

@@ -3,6 +3,7 @@ import { toNextJsHandler } from 'better-auth/next-js';
 import { getDatabasePool } from '@/lib/db/pool';
 import { ensureUserProfile, findUserProfileByUserId } from '@/lib/auth/auth-repository';
 import { AppError } from '@/lib/errors/app-error';
+import { isDemoTeacherMode } from '@/lib/demo/teacher-mode.mjs';
 
 export const MIN_PASSWORD_LENGTH = 10;
 export const MAX_PASSWORD_LENGTH = 128;
@@ -45,6 +46,7 @@ function createBetterAuthInstance() {
   const secret = resolveAuthSecret();
   const baseURL = resolveAuthBaseUrl();
   const trustedProxies = resolveTrustedProxies();
+  const isTeacherDemo = isDemoTeacherMode();
 
   return betterAuth({
     database: getDatabasePool(),
@@ -71,7 +73,7 @@ function createBetterAuthInstance() {
       window: 60,
       max: 100,
       customRules: {
-        '/sign-in/email': { window: 60, max: 10 },
+        '/sign-in/email': { window: 60, max: isTeacherDemo ? 100 : 10 },
         '/sign-up/email': { window: 60, max: 5 },
         '/change-password': { window: 60, max: 5 },
         '/request-password-reset': { window: 60, max: 3 },

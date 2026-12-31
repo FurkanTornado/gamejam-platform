@@ -82,6 +82,68 @@ Rol tüm public tabloları okuyabilir. Yazma ayrıcalığı yalnız `"session"` 
 | `demo-participant-3@gamejam.invalid` | Katılımcı | `demo-yarismasi-suruyor`, `demo-game-jam-arsiv` | Kuzey Atölyesi takım alanı (yarışma) ve arşivde Katlama Atölyesi / Kâğıt Rota halkın favorisi ve katılım belgesi |
 | `demo-applicant@gamejam.invalid` | Aday (başvurusuz) | `demo-basvuru-acik` | Henüz başvurusu yoktur; açık başvuru formunu doğrudan deneyebilir |
 
+### Hoca demosu kurulumu
+
+Hoca demosu, herkese açık salt okunur siteden ayrı bir Next.js sürecidir. `DEMO_TEACHER_MODE=true` hoca kapısını açar. `DEMO_READ_ONLY=true` ile birlikte başlatılamaz; iki ayarın değeri yalnız `true` veya `false` olabilir. Ayarlar boş/atanmamışsa iki mod da kapalıdır.
+
+Kapı varsayılan olarak `127.0.0.1:3100` üzerinde dinler; `DEMO_TEACHER_HOST` ve `DEMO_TEACHER_PORT` değiştirir. Container içinde, ters vekilin ulaşabilmesi için `DEMO_TEACHER_HOST=0.0.0.0` verin ve portu internete açmayın. Next.js alt süreci her zaman yalnız `127.0.0.1:3101` üzerinde dinler (`DEMO_TEACHER_UPSTREAM_PORT`) ve kapıdan gelmeyen isteği reddeder. Sağlık kontrolü `/healthz` adresindedir: site çalışırken `200`, sıfırlama sürerken `503` döner.
+
+`BETTER_AUTH_URL` hoca sitesinin ziyaretçinin gördüğü tam adresidir (ör. `https://hoca.example.com`). Kapı yalnız bu adrese gelen istekleri kabul eder; ters vekil `Host` başlığını değiştirmeden iletmelidir. Adres yerel denemede `http://127.0.0.1:3100` olabilir, bunun dışında HTTPS olmalıdır.
+
+Hoca için ayrı bir PostgreSQL rolü ve veritabanı kullanın. Rol süper kullanıcı olmamalı, başka bir role üye olmamalıdır. Hedef veritabanının sahibi olmalı; ek küme düzeyi izni yalnız `CREATEDB` olmalıdır. Bu izin temiz veritabanı kopyaları oluşturup ad değişimiyle yerleştirmek için gerekir. `DATABASE_URL` çalışma sürecinde de bu role bağlanır. Veritabanı adı `gamejam_teacher_` ile başlamalıdır. Başlatma betiği hedef veritabanı yoksa oluşturur; migration, temel seed ve demo seed'i çalıştırır.
+
+Depo dışında, yalnız bu demo verisine ayrılmış kalıcı bir dosya kökü seçin. `DEMO_TEACHER_STORAGE_ROOT` bu kökü, aşağıdaki üç ayar da doğrudan alt klasörlerini göstermelidir. `teacher-state.json` son etkinlik zamanını ve kapı oturumlarını tutar. Sıfırlama sırasında kapının oluşturduğu `reset-stage-*` ve `reset-backup-*` klasörleri ad kalıbı doğrulandıktan sonra kaldırılır.
+
+Önce güçlü kapı parolasını ve scrypt özetini üretin. Komut parola veya özeti dosyaya yazmaz; ikisini bir kez terminalde gösterir. Özeti ayara kopyalayın, parolayı güvenli yerde saklayın:
+
+```sh
+node scripts/hash-teacher-demo-password.mjs
+```
+
+`.env.local` içine (gerçek sırları bu örnek dosyaya veya Git'e yazmadan) şu ayarları koyun. `DEMO_ACCOUNT_PASSWORD`, rol hesaplarının veritabanındaki iç parolasıdır; kapı parolasından ayrı ve 10–128 karakter olmalıdır.
+
+```dotenv
+NODE_ENV=production
+DEMO_TEACHER_MODE=true
+DEMO_READ_ONLY=false
+DEMO_TEACHER_PASSWORD_HASH=<komutun-scrypt-ozeti>
+DEMO_ACCOUNT_PASSWORD=<ayri-sentetik-rol-parolasi>
+DATABASE_URL=postgresql://<hoca-rolu>@127.0.0.1:5432/gamejam_teacher_platform
+BETTER_AUTH_SECRET=<en-az-32-karakterlik-sentetik-deger>
+BETTER_AUTH_URL=http://127.0.0.1:3100
+DEMO_TEACHER_PORT=3100
+DEMO_TEACHER_UPSTREAM_PORT=3101
+DEMO_TEACHER_STORAGE_ROOT=/var/lib/gamejam-teacher-demo
+PRIVATE_DOCUMENT_STORAGE_DIR=/var/lib/gamejam-teacher-demo/documents
+GAME_STORAGE_DIR=/var/lib/gamejam-teacher-demo/games
+SOCIAL_STORAGE_DIR=/var/lib/gamejam-teacher-demo/social
+DEMO_TEACHER_STATE_PATH=/var/lib/gamejam-teacher-demo/teacher-state.json
+DOCUMENT_SCANNER_ADAPTER=synthetic_dev
+GAME_SCANNER_ADAPTER=synthetic_dev
+SOCIAL_SCANNER_ADAPTER=synthetic_dev
+```
+
+Özel kök ve alt klasörleri hoca demosuna ait olmalı, depo dışındaki kalıcı diskte tutulmalı ve süreç kullanıcısı tarafından yazılabilmelidir. Hoca modunda `synthetic_dev` üretim yasağını değiştirmez; ortak tarama politikası yalnız `DEMO_TEACHER_MODE=true` olduğunda `teacher_demo_synthetic` deneme taramasını seçer. Belge, oyun, sosyal görsel ve sponsor logosu yükleme alanlarında **“Gerçek virüs taraması yapılmaz.”** görünür. ZIP, tür, imza, boyut ve kota sınırları korunur.
+
+Derleme herkese açık siteyle aynıdır; aynı derleme çalışma anındaki ayara göre davranır. Kapı oyun dosyasını akış halinde aktarır. Cloudflare varsa tek istek sınırı 100 MB olduğundan kullanıcıya bu boyutu aşan dosyayı yüklemeden önce küçültmesi gerektiği söylenir.
+
+```sh
+npm exec --yes -- pnpm@10.34.10 build
+node scripts/start-teacher-demo.mjs
+```
+
+Kapı parolası, rol seçimi ve sıfırlama istekleri Origin denetiminden geçer. Kapı çerezi `HttpOnly`, `Secure`, `SameSite=Lax` ve `Domain` olmadan yazılır; parola özeti değişince eski çerez geçersiz olur. Deneme sınırı adres başına 15 dakikada 10, tüm adresler toplamında 200'dür. `DEMO_CLIENT_IP_HEADER` boşsa kapı doğrudan bağlantı adresini kullanır. Yalnız güvenilir ön katman bu başlığı kendisi yazıyorsa adını ayarlayın (Cloudflare Tunnel için `cf-connecting-ip`); `X-Forwarded-*` ve `X-Real-IP` kullanılmaz.
+
+Hoca verisi kullanıldıktan sonra 30 dakika işlem olmazsa ilk hâline döner ve kapı oturumları biter; kullanılmamış temiz veri yeniden kurulmaz. Türkiye saatiyle 04.00'te, önceki 30 dakika boşsa tarihleri yenilemek için her durumda sıfırlanır. Üstteki **Demoyu sıfırla** düğmesi onaydan sonra aynı işlemi hemen başlatır; basan kişi parolayı yeniden yazmaz. Oturum en çok 12 saat sürer; yalnız açık kalan bir oyun siteyi en çok 2 saat uyanık tutar. Kapı temiz veritabanı ve klasör kopyasını önceden hazırlar; Next.js'i durdurup kopyaları ancak hepsi hazır olduğunda değiştirir. Başlangıç verisinde, katılımcının oy verme akışını yarışma bitmeden deneyebilmesi için bir takım oyunu hoca demosuna özel olarak önceden yayımlanır. Bu hazırlık yalnız hoca veritabanına uygulanır. Sıfırlama süresi kapı günlüğüne yazılır. `SIGTERM` kapıyı ve Next.js'i düzgün kapatır.
+
+Salt okunur sitenin demo tarihlerini yayın paketi her gece güncelleyecekse zamanlayıcı aşağıdaki komutu o sitenin kendi veritabanına bağlanan hazırlık/sahip rolüyle çalıştırmalıdır. Çalışan salt okunur uygulamanın veritabanı rolü bu yazma komutu için kullanılmaz. Üç dosya ayarı da aynı salt okunur siteye ait olmalıdır. Bu adım hoca demosunun sıfırlamasından ayrıdır:
+
+```sh
+DATABASE_URL='<salt-okunur-demo-veritabani-sahip-baglantisi>' PRIVATE_DOCUMENT_STORAGE_DIR='<site-belge-klasoru>' GAME_STORAGE_DIR='<site-oyun-klasoru>' SOCIAL_STORAGE_DIR='<site-sosyal-klasoru>' npm exec --yes -- pnpm@10.34.10 db:seed:demo
+```
+
+Komut yalnız sentetik demo seed'ini çalıştırır; migration çalıştırmaz.
+
 ### Yedekleme ve geri yükleme
 
 Yedek, PostgreSQL dökümünü ve özel belge, oyun, sosyal dosya klasörlerini tek, yalnız kullanıcı tarafından okunabilen klasöre alır. Varsayılan hedef `.local-backups/` içindedir ve Git tarafından yok sayılır. Dışarıda başka bir hedef verilebilir:
@@ -99,12 +161,18 @@ Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen de�
 - `DATABASE_URL_OWNER`: yalnız `scripts/setup-readonly-role.mjs` hazırlık adımında, veritabanı sahibi bağlantısı; çalışan siteye verilmez.
 - `READONLY_DATABASE_PASSWORD`: yalnız salt okunur kullanıcıyı hazırlarken kullanılır; uygulama ortamına verilmez.
 - `DEMO_READ_ONLY`: `true` ile salt okunur demo, `false` veya boş değerle normal yazma modu.
+- `DEMO_TEACHER_MODE`: `true` ile ayrı parola kapılı, yazılabilir hoca demosu; `DEMO_READ_ONLY=true` ile birlikte açılamaz.
+- `DEMO_TEACHER_PASSWORD_HASH`: kapı parolasının tuzlu scrypt özeti; `npm exec --yes -- pnpm@10.34.10 hash:teacher-demo-password` ile üret.
+- `DEMO_TEACHER_HOST`, `DEMO_TEACHER_PORT`: kapının dinlediği adres (varsayılan `127.0.0.1`) ve port. `DEMO_TEACHER_UPSTREAM_PORT`: yalnız `127.0.0.1` üzerindeki Next.js alt süreci.
+- `DEMO_TEACHER_STORAGE_ROOT`, `DEMO_TEACHER_STATE_PATH`: hoca sıfırlama kökü ve kalıcı etkinlik/oturum dosyası.
+- `DEMO_CLIENT_IP_HEADER`: boşsa doğrudan bağlantı adresi; yalnız güvenilir ön katmanın doğruladığı özel başlık seçilebilir.
+- `DEMO_TEACHER_URL`: doluysa salt okunur giriş sayfasında hoca düğmesi; HTTPS gerekir, yerelde yalnız `http://localhost` kabul edilir.
 - `BETTER_AUTH_SECRET`: sentetik yerel kurulumda en az 32 karakterlik gizli değer.
 - `BETTER_AUTH_URL`: yerel uygulama adresi; HTTPS üretim adresi bildirilirse HSTS açılır.
 - `PRIVATE_DOCUMENT_STORAGE_DIR`, `GAME_STORAGE_DIR`, `SOCIAL_STORAGE_DIR`: üç ayrı özel dosya kökü.
 - `DEMO_LOGIN_ENABLED`: isteğe bağlı; `true` ve `DEMO_ACCOUNT_PASSWORD` dolu iken giriş formunda hazır demo hesap seçimi açılır (varsayılan kapalı).
 - `DEMO_ACCOUNT_PASSWORD`: isteğe bağlı, demo hesap parolası; yalnızca ortamdan sağlanır.
-- `GAME_SCANNER_ADAPTER`, `SOCIAL_SCANNER_ADAPTER`: sentetik testlerde `synthetic_dev`; üretimde kapalıdır.
+- `DOCUMENT_SCANNER_ADAPTER`, `GAME_SCANNER_ADAPTER`, `SOCIAL_SCANNER_ADAPTER`: sentetik testlerde `synthetic_dev`; bu adaptör üretimde kapalıdır. Hoca modu ayrı `teacher_demo_synthetic` adaptörünü kullanır.
 
 ## Doğrulama
 

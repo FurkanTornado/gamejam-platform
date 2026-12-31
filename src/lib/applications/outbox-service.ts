@@ -16,6 +16,7 @@ import {
 } from '@/lib/announcements/announcement-repository';
 import { enqueueDueScheduledResultsEmails } from '@/lib/jury/jury-repository';
 import type { SyntheticLocalMailboxMessage } from '@/lib/applications/types';
+import { isDemoTeacherMode } from '@/lib/demo/teacher-mode.mjs';
 
 export type OutboxDispatchResult = {
   processed: number;
@@ -25,12 +26,63 @@ export type OutboxDispatchResult = {
 };
 
 export function assertSyntheticMailboxAllowedInCurrentRuntime(): void {
-  if (process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production') {
+  if ((process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production') && !isDemoTeacherMode()) {
     throw new AppError(
       'FORBIDDEN',
       'Sentetik yerel test posta kutusu üretim ortamında kullanılamaz; canlı e-posta sağlayıcısı ayrı onay gerektirir.',
     );
   }
+}
+
+export type TeacherDemoInboxMessage = {
+  id: string;
+  messageType: string;
+  subject: string;
+  bodyText: string;
+  status: string;
+  createdAt: string;
+};
+
+export async function listOwnTeacherDemoInboxMessages(principal: AuthenticatedPrincipal): Promise<TeacherDemoInboxMessage[]> {
+  if (!isDemoTeacherMode()) throw new AppError('NOT_FOUND', 'Demo e-posta kutusu bu kurulumda kapalıdır.');
+  const pool = getDatabasePool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const events = await client.query<{ id: string }>(
+      `SELECT DISTINCT event_id::text AS id
+       FROM (
+         SELECT event_id FROM event_memberships WHERE user_id = $1 AND status = 'active'
+         UNION SELECT event_id FROM event_applications WHERE applicant_user_id = $1
+         UNION SELECT event_id FROM event_team_memberships WHERE user_id = $1 AND active
+       ) AS accessible_events
+       ORDER BY id`,
+      [principal.userId],
+    );
+    for (const event of events.rows) {
+      await client.query('SELECT id FROM events WHERE id = $1::bigint FOR UPDATE', [event.id]);
+      await enqueueDueOutboxNotificationsForEvent(client, event.id);
+      await enqueueDueScheduledResultsEmails(client, event.id);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw toAppError(error, 'INTERNAL', 'Demo e-posta kutusu hazırlanamadı.');
+  } finally {
+    client.release();
+  }
+  const result = await pool.query<TeacherDemoInboxMessage>(
+    `SELECT id::text AS id, message_type AS "messageType", subject, body_text AS "bodyText",
+            status, created_at::text AS "createdAt"
+     FROM email_outbox
+     WHERE recipient_user_id = $1
+        OR (recipient_user_id IS NULL AND lower(recipient_email) = lower($2))
+        OR application_id IN (SELECT id FROM event_applications WHERE applicant_user_id = $1)
+     ORDER BY id DESC
+     LIMIT 100`,
+    [principal.userId, principal.email],
+  );
+  return result.rows;
 }
 
 /**

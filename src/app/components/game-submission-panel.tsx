@@ -654,6 +654,7 @@ export function GameSubmissionPanel({ slug }: { slug: string }) {
             </label>
           </div>
           <div className={styles.uploadGrid}>
+            <p className="teacher-only-hint">Gerçek virüs taraması yapılmaz.</p>
             <label>
               HTML5 ZIP · en çok 200 MB
               <input

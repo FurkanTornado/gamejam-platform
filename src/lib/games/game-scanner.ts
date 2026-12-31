@@ -1,16 +1,18 @@
 import { createReadStream } from "node:fs";
 import type { GameFileKind } from "./game-files";
+import { resolveSyntheticScanAdapter } from "@/lib/demo/synthetic-scan-policy.mjs";
 
 export type GameScanResult = { verdict: "clean" | "rejected" | "error"; adapter: string; detail: string };
 const REJECT = "SYNTHETIC-GAME-SCAN-REJECT";
 const ERROR = "SYNTHETIC-GAME-SCAN-ERROR";
 
 export function syntheticGameScannerIsActive(): boolean {
-  return process.env.NODE_ENV !== "production" && process.env.APP_ENV !== "production" && process.env.GAME_SCANNER_ADAPTER === "synthetic_dev";
+  return resolveSyntheticScanAdapter(process.env.GAME_SCANNER_ADAPTER) !== null;
 }
 
 export async function scanGameFile(filePath: string, _kind: GameFileKind): Promise<GameScanResult> {
-  if (!syntheticGameScannerIsActive()) return {
+  const adapter = resolveSyntheticScanAdapter(process.env.GAME_SCANNER_ADAPTER);
+  if (!adapter) return {
     verdict: "error",
     adapter: "unconfigured_fail_closed",
     detail: "Onaylı gerçek oyun dosyası tarayıcısı etkin değil; oyun dosyası kapalı (fail-closed).",
@@ -24,7 +26,7 @@ export async function scanGameFile(filePath: string, _kind: GameFileKind): Promi
     if (bytes.includes(ERROR)) foundError = true;
     tail = bytes.subarray(Math.max(0, bytes.length - 40));
   }
-  if (foundError) return { verdict: "error", adapter: "synthetic_dev", detail: "Sentetik tarayıcı hata sonucu verdi; dosya kapalı kaldı." };
-  if (foundReject) return { verdict: "rejected", adapter: "synthetic_dev", detail: "Sentetik tarayıcı dosyayı reddetti." };
-  return { verdict: "clean", adapter: "synthetic_dev", detail: "Sentetik tarama temiz sonucu verdi; gerçek antivirüs değildir." };
+  if (foundError) return { verdict: "error", adapter, detail: "Sentetik tarayıcı hata sonucu verdi; dosya kapalı kaldı." };
+  if (foundReject) return { verdict: "rejected", adapter, detail: "Sentetik tarayıcı dosyayı reddetti." };
+  return { verdict: "clean", adapter, detail: "Sentetik tarama temiz sonucu verdi; gerçek antivirüs değildir." };
 }

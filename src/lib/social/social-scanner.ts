@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { resolveSyntheticScanAdapter } from '@/lib/demo/synthetic-scan-policy.mjs';
 
 export type SocialScanResult = {
   verdict: 'clean' | 'rejected' | 'error';
@@ -10,11 +11,7 @@ const REJECT_MARKER = 'SYNTHETIC-SOCIAL-SCAN-REJECT';
 const ERROR_MARKER = 'SYNTHETIC-SOCIAL-SCAN-ERROR';
 
 export function syntheticSocialScannerIsActive(): boolean {
-  return (
-    process.env.NODE_ENV !== 'production' &&
-    process.env.APP_ENV !== 'production' &&
-    process.env.SOCIAL_SCANNER_ADAPTER === 'synthetic_dev'
-  );
+  return resolveSyntheticScanAdapter(process.env.SOCIAL_SCANNER_ADAPTER) !== null;
 }
 
 /**
@@ -23,7 +20,8 @@ export function syntheticSocialScannerIsActive(): boolean {
  * works only in non-production environments when explicitly selected.
  */
 export async function scanSocialFile(filePath: string): Promise<SocialScanResult> {
-  if (!syntheticSocialScannerIsActive()) {
+  const adapter = resolveSyntheticScanAdapter(process.env.SOCIAL_SCANNER_ADAPTER);
+  if (!adapter) {
     return {
       verdict: 'error',
       adapter: 'unconfigured_fail_closed',
@@ -44,20 +42,20 @@ export async function scanSocialFile(filePath: string): Promise<SocialScanResult
   if (foundError) {
     return {
       verdict: 'error',
-      adapter: 'synthetic_dev',
+      adapter,
       detail: 'Sentetik tarayıcı hata sonucu verdi; dosya kapalı kaldı.',
     };
   }
   if (foundReject) {
     return {
       verdict: 'rejected',
-      adapter: 'synthetic_dev',
+      adapter,
       detail: 'Sentetik tarayıcı dosyayı reddetti.',
     };
   }
   return {
     verdict: 'clean',
-    adapter: 'synthetic_dev',
+    adapter,
     detail: 'Sentetik tarama temiz sonucu verdi; gerçek antivirüs değildir.',
   };
 }
