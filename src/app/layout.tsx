@@ -37,7 +37,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       <body>
         {isReadOnlyDemo && (
           <div className="demo-read-only-banner" role="note">
-            Demo sitesi: her yeri gezebilirsin, değişiklikler kaydedilmez.
+            <a className="demo-read-only-home" href="https://furkantornado.net">← furkantornado.net</a>
+            <span>Demo sitesi: <span className="demo-read-only-extra">her yeri gezebilirsin, </span>değişiklikler kaydedilmez.</span>
           </div>
         )}
         {isTeacherDemo && <TeacherDemoControls initialRoleKey={teacherAccount?.key ?? ''} initialRoleLabel={teacherAccount?.label ?? ''} />}

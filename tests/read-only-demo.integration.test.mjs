@@ -518,7 +518,7 @@ test('three read-only layers block writes while keeping seeded demo pages readab
   for (const pathname of publicPages) {
     const result = await request(server.baseUrl, pathname);
     assert.equal(result.response.status, 200, `${pathname}: ${result.text.slice(0, 400)}`);
-    assert.match(result.text, /Demo sitesi: her yeri gezebilirsin, değişiklikler kaydedilmez\./);
+    assert.match(result.text, /href="https:\/\/furkantornado\.net"[^]*Demo sitesi: [^]*değişiklikler kaydedilmez\./);
   }
   const participationRead = await request(server.baseUrl, '/api/events/demo-yarismasi-suruyor/participation', { cookie: loginCookies[6] });
   assert.equal(participationRead.response.status, 200, participationRead.text);
@@ -568,7 +568,7 @@ test('three read-only layers block writes while keeping seeded demo pages readab
   for (let index = 0; index < accountKeys.length; index += 1) {
     const page = await request(server.baseUrl, accountRedirects[index], { cookie: loginCookies[index] });
     assert.ok(page.response.status === 200 || page.response.status === 302, `${accountKeys[index]} page returned ${page.response.status}: ${page.text.slice(0, 400)}`);
-    assert.match(page.text, /Demo sitesi: her yeri gezebilirsin, değişiklikler kaydedilmez\./);
+    assert.match(page.text, /href="https:\/\/furkantornado\.net"[^]*Demo sitesi: [^]*değişiklikler kaydedilmez\./);
     const menuPath = index === 0 ? '/organizer/events/demo-yarismasi-suruyor' : accountRedirects[index];
     const menuPage = await request(server.baseUrl, menuPath, { cookie: loginCookies[index] });
     assert.equal(menuPage.response.status, 200, `${accountKeys[index]} menu page failed`);

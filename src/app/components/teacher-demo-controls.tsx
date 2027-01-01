@@ -107,6 +107,7 @@ export function TeacherDemoControls({ initialRoleKey = '', initialRoleLabel = ''
     <aside className="teacher-demo-banner" role="note" aria-label="Hoca demosu bilgisi">
       <p className="teacher-demo-notice">Hoca demosu: bütün özellikler açık, yaptıkların sonra ilk hâline döner. Gerçek kişisel bilgi veya belge girme.</p>
       <div className="teacher-demo-actions">
+        <a className="teacher-demo-inbox-link" href="https://furkantornado.net">← furkantornado.net</a>
         <span className="teacher-demo-current">{currentRole ? `Rol: ${currentRole}` : 'Rol seçilmedi'}</span>
         <a className="teacher-demo-inbox-link" href="/demo-email">Demo e-posta kutusu</a>
         <label className="teacher-demo-role-label" htmlFor="teacher-role">Rol değiştir</label>
