@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { makePasswordHash, signCookiePayload, verifyCookiePayload, verifyPasswor
 import { isSandboxedGameRequest, resolveGateSessionCookie, resolveRequestOrigin } from '../scripts/teacher-demo/gate-policy.mjs';
 import { assertGeneratedDatabaseName, isGeneratedDatabaseName } from '../scripts/teacher-demo/config-policy.mjs';
 import { doorSessionExpired, gameOnlyLimitReached, GAME_ONLY_LIMIT_MS, idleResetDue, istanbulDate, nextIstanbulFour, IDLE_LIMIT_MS, SESSION_LIMIT_MS } from '../scripts/teacher-demo/schedule.mjs';
+import { createUploadLimit, readStorageLimitBytes, uploadBytes } from '../scripts/teacher-demo/upload-limit.mjs';
 import { resolveSyntheticScanAdapter } from '../src/lib/demo/synthetic-scan-policy.mjs';
 
 function minimalHtml5Zip() {
@@ -112,6 +114,31 @@ test('idle and Istanbul 04:00 reset timing, session lifetime and game-only limit
   assert.equal(istanbulDate(Date.parse('2026-12-31T21:00:00.000Z')), '2027-01-01');
   assert.equal(nextIstanbulFour(new Date('2026-12-31T00:59:00.000Z')).toISOString(), '2026-12-31T01:00:00.000Z');
   assert.equal(nextIstanbulFour(new Date('2026-12-31T01:00:01.000Z')).toISOString(), '2027-01-01T01:00:00.000Z');
+});
+
+test('upload limit counts stored files and uploads in progress, but not small JSON requests', async () => {
+  assert.equal(readStorageLimitBytes(undefined), 1024 ** 3);
+  for (const value of ['0', '-1', '1.5', 'abc']) assert.throws(() => readStorageLimitBytes(value));
+  const json = (length) => ({ 'content-type': 'application/json', 'content-length': String(length) });
+  assert.equal(uploadBytes('GET', {}, 99), 0);
+  assert.equal(uploadBytes('PUT', json(500), 99), 0);
+  assert.equal(uploadBytes('POST', json(5_000_000), 99), 5_000_000);
+  assert.equal(uploadBytes('POST', { 'transfer-encoding': 'chunked' }, 99), 99);
+
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'gamejam-upload-limit-'));
+  try {
+    await writeFile(path.join(directory, 'existing'), new Uint8Array(60));
+    const accept = createUploadLimit({ directories: [directory, path.join(directory, 'missing')], limitBytes: 100, maxRequestBytes: 50 });
+    const upload = (length) => ({ method: 'POST', headers: { 'content-type': 'application/zip', 'content-length': String(length) } });
+    const first = new EventEmitter();
+    assert.equal(await accept(upload(30), first), true);
+    const second = new EventEmitter();
+    assert.equal(await accept(upload(30), second), false);
+    second.emit('close'); first.emit('close');
+    assert.equal(await accept(upload(40), new EventEmitter()), true);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('synthetic_dev remains blocked in production outside teacher mode', () => {
@@ -593,6 +620,29 @@ test('teacher gate blocks direct routes, changes all demo roles, resets data and
   const databaseUrl = process.env.DEMO_TEACHER_TEST_DATABASE_URL;
   const storageRoot = process.env.DEMO_TEACHER_TEST_STORAGE_ROOT;
   if (databaseUrl && storageRoot) {
+    await t.test('a full upload area refuses files and leaves the rest of the site usable', async () => {
+      await selectRole('participant-2');
+      const filler = path.join(storageRoot, 'games', 'upload-limit.synthetic');
+      await writeFile(filler, '');
+      await truncate(filler, 1024 ** 3);
+      const upload = () => call('/api/events/demo-yarismasi-suruyor/game/files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip', 'x-game-file-kind': 'html5_zip', 'x-original-name': 'sentetik-sinir.zip' },
+        body: minimalHtml5Zip(),
+      });
+      try {
+        const refused = await upload();
+        assert.equal(refused.status, 413);
+        assert.equal((await json(refused)).error.code, 'DEMO_STORAGE_FULL');
+        assert.equal((await call('/api/events/demo-yarismasi-suruyor/game')).status, 200);
+        await selectRole('organizer');
+        await selectRole('participant-2');
+      } finally {
+        await rm(filler);
+      }
+      assert.notEqual((await upload()).status, 413);
+    });
+
     await t.test('manual reset swaps clean database and folders, ends role sessions and keeps the door open', async () => {
       const { Client } = await import('pg');
       const fs = await import('node:fs/promises');

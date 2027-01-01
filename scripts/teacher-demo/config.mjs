@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { isPasswordHashValid } from './password.mjs';
 import { isGeneratedDatabaseName } from './config-policy.mjs';
+import { readStorageLimitBytes } from './upload-limit.mjs';
 
 function booleanSetting(name, fallback = false) {
   const raw = process.env[name]?.trim();
@@ -81,6 +82,7 @@ export function readTeacherConfig() {
     publicOrigin: readPublicOrigin(),
     storageRoot,
     storage,
+    storageLimitBytes: readStorageLimitBytes(process.env.DEMO_TEACHER_STORAGE_LIMIT_MB),
     databaseUrl: dbUrl,
     databaseName,
     statePath,

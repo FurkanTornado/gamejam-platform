@@ -10,6 +10,7 @@ import { readTeacherConfig, validateModeFlags } from './teacher-demo/config.mjs'
 import { makeCookiePayload, signCookiePayload, verifyPassword } from './teacher-demo/password.mjs';
 import { isLocalOrigin, isSandboxedGameRequest, resolveGateSessionCookie, resolveRequestOrigin } from './teacher-demo/gate-policy.mjs';
 import { doorSessionExpired, gameOnlyLimitReached, idleResetDue, istanbulDate, nextIstanbulFour, IDLE_LIMIT_MS, SESSION_LIMIT_MS } from './teacher-demo/schedule.mjs';
+import { createUploadLimit } from './teacher-demo/upload-limit.mjs';
 import {
   initialDatabaseExists,
   installSnapshot,
@@ -30,6 +31,7 @@ const PER_IP_LIMIT = 10;
 const TOTAL_LIMIT = 200;
 const MAX_RATE_KEYS = 4096;
 const GATEWAY_HEADER = 'x-gamejam-teacher-gateway';
+const MAX_REQUEST_BYTES = 200 * 1024 * 1024;
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -191,6 +193,9 @@ async function main() {
   const childRef = { current: null, stopping: false };
   const sessions = new Map();
   const attempts = { byAddress: new Map(), total: [] };
+  const acceptUpload = createUploadLimit({
+    directories: Object.values(config.storage), limitBytes: config.storageLimitBytes, maxRequestBytes: MAX_REQUEST_BYTES,
+  });
   const resetState = { state: 'ready', error: '', promise: null, lastDurationMs: null };
   let snapshotPreparationPromise = null;
   function prepareNextSnapshot() {
@@ -429,6 +434,14 @@ async function main() {
         return;
       }
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method ?? '')) await markActivity(session.sessionKey);
+      if (!(await acceptUpload(request, response))) {
+        // Gövde okunmadan yanıt verilirse tarayıcı mesajı göremeden bağlantı kopar.
+        request.resume().once('end', () => {
+          response.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          response.end('{"error":{"code":"DEMO_STORAGE_FULL","message":"Yükleme alanı doldu. Devam etmek için “Demoyu sıfırla” düğmesini kullanın."}}');
+        });
+        return;
+      }
       const forwardedHeaders = { ...request.headers };
       for (const name of Object.keys(forwardedHeaders)) {
         if (name.startsWith('x-forwarded-') || name === 'x-real-ip' || name === 'forwarded') delete forwardedHeaders[name];

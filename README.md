@@ -164,6 +164,7 @@ Her iki komut `.env.local` dosyasını okur; ortam değişkenlerinde verilen de�
 - `DEMO_TEACHER_MODE`: `true` ile ayrı parola kapılı, yazılabilir hoca demosu; `DEMO_READ_ONLY=true` ile birlikte açılamaz.
 - `DEMO_TEACHER_PASSWORD_HASH`: kapı parolasının tuzlu scrypt özeti; `npm exec --yes -- pnpm@10.34.10 hash:teacher-demo-password` ile üret.
 - `DEMO_TEACHER_HOST`, `DEMO_TEACHER_PORT`: kapının dinlediği adres (varsayılan `127.0.0.1`) ve port. `DEMO_TEACHER_UPSTREAM_PORT`: yalnız `127.0.0.1` üzerindeki Next.js alt süreci.
+- `DEMO_TEACHER_STORAGE_LIMIT_MB`: hoca sitesine yüklenen bütün dosyaların toplam sınırı (varsayılan 1024 MB). Dolunca yeni yükleme `413` alır; demo sıfırlanınca yer açılır.
 - `DEMO_TEACHER_STORAGE_ROOT`, `DEMO_TEACHER_STATE_PATH`: hoca sıfırlama kökü ve kalıcı etkinlik/oturum dosyası.
 - `DEMO_CLIENT_IP_HEADER`: boşsa doğrudan bağlantı adresi; yalnız güvenilir ön katmanın doğruladığı özel başlık seçilebilir.
 - `DEMO_TEACHER_URL`: doluysa salt okunur giriş sayfasında hoca düğmesi; HTTPS gerekir, yerelde yalnız `http://localhost` kabul edilir.
